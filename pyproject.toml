@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=68.0", "setuptools-scm>=8.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "diff-mat-char"
+version = "0.1.0"
+description = "Inverse FEM parameter fitting for hyperelastic materials via differentiable simulation"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+dependencies = [
+    "jax>=0.4",
+    "jaxlib>=0.4",
+    "numpy",
+    "scipy",
+    "flax",
+    "optax",
+    "matplotlib",
+    "threadpoolctl",
+]
+
+[project.optional-dependencies]
+cuda = ["jax[cuda12]"]
+distill = ["pysr", "sympy"]
+tracking = ["wandb"]
+dev = ["pytest", "pytest-timeout"]
+
+[project.scripts]
+dmc-fit = "diff_mat_char.fitting:main"
+dmc-distill = "diff_mat_char.distillation:main"
+dmc-eval = "diff_mat_char.eval_distill:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+markers = ["slow: marks tests as slow (requires cluster resources)"]
+timeout = 600
+timeout_method = "signal"

@@ -205,3 +205,38 @@ cython_debug/
 marimo/_static/
 marimo/_lsp/
 __marimo__/
+
+# ── Project-specific ─────────────────────────────────────────────────
+
+# Experiment tracking
+wandb/
+
+# PySR / distillation outputs
+outputs/
+
+# Binary arrays (fitted parameters, simulation results)
+*.npz
+*.npy
+
+# Fit result metadata (JSON produced by fitting.py / plot_distilled.py)
+fit_data*.json
+
+# Generated plots
+*.png
+*.pdf
+
+# Auto-generated Warp kernel snippet
+distilled_warp.py
+distilled_warp.json
+
+# Test baselines (large, machine-generated)
+tests/baselines/
+
+# Shell scripts & cluster job logs
+*.sh
+*.out
+*.err
+
+# OS / IDE
+.DS_Store
+.claude/
