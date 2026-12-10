@@ -1,0 +1,3 @@
+[submodule "external/diff-vbd"]
+	path = external/diff-vbd
+	url = https://github.com/vindou/diff-vbd

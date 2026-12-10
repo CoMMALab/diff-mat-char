@@ -1,6 +1,6 @@
 [build-system]
-requires = ["setuptools>=68.0", "setuptools-scm>=8.0"]
-build-backend = "setuptools.build_meta"
+requires = ["hatchling"]
+build-backend = "hatchling.build"
 
 [project]
 name = "diff-mat-char"
@@ -10,31 +10,46 @@ readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
 dependencies = [
-    "jax>=0.4",
-    "jaxlib>=0.4",
-    "numpy",
-    "scipy",
+    "diff-vbd",
+    "jax>=0.4.28",
+    "numpy>=1.24",
+    "scipy>=1.10",
     "flax",
     "optax",
     "matplotlib",
+    # Only the legacy coupled solve in fitting.py uses this; drop it with that code.
     "threadpoolctl",
 ]
 
 [project.optional-dependencies]
-cuda = ["jax[cuda12]"]
+cuda = ["jax[cuda12]>=0.4.28"]
 distill = ["pysr", "sympy"]
 tracking = ["wandb"]
-dev = ["pytest", "pytest-timeout"]
+# XDMF/HDF5 trajectory export from diff-vbd, for ParaView.
+viz = ["diff-vbd[viz]"]
+
+[dependency-groups]
+# diff-vbd[viz] is here because diff-vbd's own export tests need h5py.
+dev = ["pytest>=8.0", "pytest-timeout", "diff-vbd[viz]"]
 
 [project.scripts]
 dmc-fit = "diff_mat_char.fitting:main"
 dmc-distill = "diff_mat_char.distillation:main"
 dmc-eval = "diff_mat_char.eval_distill:main"
 
-[tool.setuptools.packages.find]
-where = ["src"]
+[tool.hatch.build.targets.wheel]
+packages = ["src/diff_mat_char"]
+
+[tool.uv.sources]
+# The solver is a git submodule, installed editable so changes to it are live.
+# Initialise it with `git submodule update --init` -- NOT --recursive: diff-vbd
+# vendors fTetWild over an SSH URL, and nothing here needs it.
+diff-vbd = { path = "external/diff-vbd", editable = true }
 
 [tool.pytest.ini_options]
-markers = ["slow: marks tests as slow (requires cluster resources)"]
+testpaths = ["tests"]
+markers = [
+    "slow: marks tests as slow (requires cluster resources, deselect with '-m \"not slow\"')",
+]
 timeout = 600
 timeout_method = "signal"
