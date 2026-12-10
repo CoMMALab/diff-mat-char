@@ -1,0 +1,156 @@
+{
+  "legacy_tag": "legacy-hex-fem",
+  "nu": 0.45,
+  "dims_mm": [
+    80.0,
+    20.0,
+    2.0
+  ],
+  "bond_len_mm": 10.0,
+  "n_samples": 20,
+  "data": "examples/disp_smoothed.csv",
+  "precision": "float64",
+  "jax": "0.12.1",
+  "models": {
+    "nh": [
+      1.313816
+    ],
+    "mr": [
+      0.0001,
+      0.232158,
+      0.12279
+    ]
+  },
+  "curves": {
+    "nh_q1_8x4x1": {
+      "nelems": [
+        8,
+        4,
+        1
+      ],
+      "order": 1,
+      "n_dof": 270,
+      "converged": true,
+      "rmse_vs_data_N": 1.282344134266317,
+      "f_at_max_disp_N": 20.283310031481335,
+      "seconds": 1.1
+    },
+    "mr_q1_8x4x1": {
+      "nelems": [
+        8,
+        4,
+        1
+      ],
+      "order": 1,
+      "n_dof": 270,
+      "converged": true,
+      "rmse_vs_data_N": 1.6279060522702904,
+      "f_at_max_disp_N": 22.36397965361898,
+      "seconds": 1.2
+    },
+    "nh_q1_16x4x1": {
+      "nelems": [
+        16,
+        4,
+        1
+      ],
+      "order": 1,
+      "n_dof": 510,
+      "converged": true,
+      "rmse_vs_data_N": 0.5859183488620925,
+      "f_at_max_disp_N": 19.019765747713222,
+      "seconds": 1.3
+    },
+    "mr_q1_16x4x1": {
+      "nelems": [
+        16,
+        4,
+        1
+      ],
+      "order": 1,
+      "n_dof": 510,
+      "converged": true,
+      "rmse_vs_data_N": 0.4785639303423767,
+      "f_at_max_disp_N": 20.367407206537905,
+      "seconds": 1.4
+    },
+    "nh_q1_32x8x2": {
+      "nelems": [
+        32,
+        8,
+        2
+      ],
+      "order": 1,
+      "n_dof": 2673,
+      "converged": true,
+      "rmse_vs_data_N": 0.4580617869126374,
+      "f_at_max_disp_N": 18.47581100591568,
+      "seconds": 4.2
+    },
+    "mr_q1_32x8x2": {
+      "nelems": [
+        32,
+        8,
+        2
+      ],
+      "order": 1,
+      "n_dof": 2673,
+      "converged": true,
+      "rmse_vs_data_N": 0.06865143166911489,
+      "f_at_max_disp_N": 19.543193301623575,
+      "seconds": 6.4
+    },
+    "nh_q1_64x16x2": {
+      "nelems": [
+        64,
+        16,
+        2
+      ],
+      "order": 1,
+      "n_dof": 9945,
+      "converged": true,
+      "rmse_vs_data_N": 0.48213775688262445,
+      "f_at_max_disp_N": 18.233885107794766,
+      "seconds": 25.7
+    },
+    "mr_q1_64x16x2": {
+      "nelems": [
+        64,
+        16,
+        2
+      ],
+      "order": 1,
+      "n_dof": 9945,
+      "converged": true,
+      "rmse_vs_data_N": 0.2100465247122394,
+      "f_at_max_disp_N": 19.198104617328504,
+      "seconds": 49.1
+    },
+    "nh_q2_16x4x1": {
+      "nelems": [
+        16,
+        4,
+        1
+      ],
+      "order": 2,
+      "n_dof": 2673,
+      "converged": true,
+      "rmse_vs_data_N": 0.46886355692998344,
+      "f_at_max_disp_N": 18.306054329882564,
+      "seconds": 7.0
+    },
+    "mr_q2_16x4x1": {
+      "nelems": [
+        16,
+        4,
+        1
+      ],
+      "order": 2,
+      "n_dof": 2673,
+      "converged": true,
+      "rmse_vs_data_N": 0.15752521072811293,
+      "f_at_max_disp_N": 19.310284424765474,
+      "seconds": 9.0
+    }
+  }
+}

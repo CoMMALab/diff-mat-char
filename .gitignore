@@ -229,8 +229,11 @@ fit_data*.json
 distilled_warp.py
 distilled_warp.json
 
-# Test baselines (large, machine-generated)
-tests/baselines/
+# Test baselines (large, machine-generated) -- except the legacy hex-FEM reference,
+# which is small and can only be regenerated from the legacy-hex-fem tag.
+tests/baselines/*
+!tests/baselines/capture_legacy.py
+!tests/baselines/legacy_*
 
 # Shell scripts & cluster job logs
 *.sh
