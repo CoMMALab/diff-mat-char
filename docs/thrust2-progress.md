@@ -11,8 +11,8 @@ record, whose "must know" notes still apply: `docs/thrust1-progress.md`. This re
 |---|------|-------|
 | 1 | Neural geometry (residual SDF) | **done** (`5d4da8e`) |
 | 2 | Geometry to simulation (dual contouring, fTetWild, Specimen) | **done** (`d8ca9c6`) |
-| 3 | Mesh motion (boundary on the level set, harmonic extension) | next |
-| 4 | Reference-geometry derivative of the wrench, in diff-vbd | |
+| 3 | Mesh motion (boundary on the level set, harmonic extension) | **done** (`f885bd2`) |
+| 4 | Reference-geometry derivative of the wrench, in diff-vbd | next |
 | 5 | Gradient of the information objective (mixed adjoint) | |
 | 6 | Constraints | |
 | 7 | Geometry optimization under a fixed trajectory | |
@@ -65,6 +65,21 @@ record, whose "must know" notes still apply: `docs/thrust1-progress.md`. This re
   `experiment_design.specimen.Specimen`, so everything in Thrust 1 takes it.
   `specimen_from_mesh(config, params, points, tets, tolerance=...)` is the half that does not
   care where the tets came from. Building one takes 4 to 15 s, almost all of it fTetWild.
+- `geometry_design.mesh_motion.MeshMotion(config, params, points, tets, boundary_vertices)`:
+  `.positions(params)` (raises `MeshMotionError` if a ray misses the level set or a tet
+  inverts: remesh), `.jvp(params, tangent) -> (V, 3)`, `.vjp(params, cotangent (V, 3)) ->`
+  weights-shaped gradient, `.largest_step(params, direction, max_travel)`, `.travel(points)`,
+  `.boundary_velocity`, `.crease`. Step 5's chain is `d objective / d nodes -> motion.vjp`.
+  Build 1.6 s; jvp 0.02 to 0.06 s; vjp 2.3 s (JAX compile dominates the first call).
+- **Never size a step from the derivative.** The field is far from linear in its weights: a
+  step predicted to move the boundary half a mesh size moved it tens of millimetres along
+  some directions. Use `largest_step`, which measures the travel. Policy the tests assume:
+  at most a quarter of a mesh size per update, remesh before the total reaches half.
+- **Derivatives at exactly the bar are one-sided on its four long edges** (inward and
+  outward speeds differ by root two; `jvp` gives the inward one). Do gradient checks at a
+  field that is off the bar, or exclude `motion.crease` nodes. Random directions for
+  checks should include the last layer: with the last layer at zero, changes to the hidden
+  layers have no first-order effect.
 - **fTetWild is not reproducible.** Two runs on identical input give different meshes (515
   and 632 vertices for the bar at 5 mm, on one thread; `--max-threads` does not help). Log
   det re-evaluated on a fresh mesh of the same shape moves by 0.2 to 0.5 at 5 mm. Any
@@ -162,3 +177,32 @@ record, whose "must know" notes still apply: `docs/thrust1-progress.md`. This re
   envelope and putting the contoured vertices on the level set before meshing.
 - Tests: `tests/test_geometry_design_pipeline.py` (12 pass, run twice because fTetWild is
   not reproducible).
+
+## Step 3: mesh motion (done)
+
+- `mesh_motion.py`. Boundary node: `x = x0 + s * ray`, `ray` the field's unit normal at the
+  node when the mesh was made, `s` the root of `phi(x0 + s ray) = 0` (Newton, then one step
+  with the iterate held constant so the derivative is the implicit-function one). Interior:
+  harmonic extension with the linear finite-element Laplacian of the mesh as made, one
+  sparse factorization.
+- Check, boundary on the level set: after changes that move the boundary by 0.05, 0.25 and
+  0.5 mesh sizes, phi at the boundary nodes is below 1e-9; nodes in the two mounting
+  regions do not move at all (bitwise).
+- Check, JVP against finite differences, at a field 0.25 mm off the bar: 2e-5 at step 1e-3,
+  2e-7 at 1e-4, 2e-9 at 1e-5, every node included. `vjp` is the transpose of `jvp` to 1e-9
+  relative. The Laplacian is symmetric, annihilates constants, and reproduces affine fields.
+- Check, no inverted tets: five directions each way, boundary travel driven to half a mesh
+  size (measured): the most squeezed tet keeps 23% (5 mm), 27% (2.5 mm) and 36% (1.6 mm) of
+  its volume. Weights far from where the mesh was made are refused with `MeshMotionError`.
+- Check, thrust2.md's boundary velocity `dX_b = -(grad phi / |grad phi|^2) d phi`: equal to
+  the boundary rows of `jvp` to 1e-12 at the weights the mesh was made with; off the bar,
+  on smooth nodes, the actual motion differs from it by a remainder that falls 4x when the
+  step halves (second order). The formula is confirmed.
+- What thrust2.md did not anticipate, found by the finite-difference check: the first
+  version disagreed with finite differences by 15% at the bar and by 0.2% off it. Cause:
+  the bar's distance field is kinked on the planes bisecting its edges, the residual cannot
+  remove that, and a ray that is not in the bisecting plane crosses the kink. Fixed by
+  keeping sharp-edge nodes on their edge (`motion.crease`; 92, 188 and 300 nodes on the 5,
+  2.5 and 1.6 mm meshes). The remaining one-sidedness at exactly the bar is real geometry
+  and is tested as such: the two one-sided speeds differ by root two.
+- Tests: `tests/test_geometry_design_mesh_motion.py` (20 pass, CPU, 30 s).
