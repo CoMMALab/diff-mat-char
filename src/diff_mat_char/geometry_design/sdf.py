@@ -126,6 +126,20 @@ def phi_gradient(config: SDFConfig, params, x):
     return jax.vmap(jax.grad(lambda point: phi(config, params, point)))(x)
 
 
+def project_to_level_set(config: SDFConfig, params, points, iterations: int = 20) -> np.ndarray:
+    """Move ``points`` ``(N, 3)`` onto ``phi = 0`` along the field's gradient (Newton on phi).
+
+    For points already close to the surface this is the nearest surface point to first order.
+    Returns a NumPy array; not for differentiation.
+    """
+    value_and_gradient = jax.jit(jax.vmap(jax.value_and_grad(lambda p: phi(config, params, p))))
+    x = jnp.asarray(points)
+    for _ in range(iterations):
+        value, gradient = value_and_gradient(x)
+        x = x - (value / jnp.sum(gradient * gradient, axis=1))[:, None] * gradient
+    return np.array(x)  # a writable copy
+
+
 def _smooth_heaviside(s, eps):
     """0 below -eps, 1 above eps, smooth between: the indicator of ``s > 0`` blurred over ``2 eps``."""
     t = jnp.clip(s / eps, -1.0, 1.0)
