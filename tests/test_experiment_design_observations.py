@@ -50,9 +50,14 @@ def test_momentum_balance_between_the_two_ends(dynamic_run):
     """The two ends' reactions equal the body's rate of change of momentum minus its weight.
 
     The elastic forces are internal: they cancel in the resultant and in the moment. So the
-    constraint forces on the body must sum to ``sum m (a - g)``, and their moments to
-    ``sum x cross m (a - g)``, with ``a`` the discrete acceleration. The right-hand sides use
-    only masses and kinematics; the left-hand sides come from the elastic gradient.
+    gradient of the step's potential, summed over every vertex, is ``sum m (a - g)``, and its
+    moment is ``sum x cross m (a - g)``, with ``a`` the discrete acceleration. That identity is
+    exact, converged or not, and it ties the reactions (which come from the elastic gradient)
+    to masses and kinematics alone.
+
+    At a converged step the free vertices carry nothing, so the two ends alone balance the
+    inertia and the weight. How nearly depends on the solver: the ends are off by exactly what
+    is left on the free vertices, and the rollout bounds that (``rollout.RESIDUAL_FLOOR``).
     """
     beam, measurement = dynamic_run
     run, problem = measurement.run, beam.problem
@@ -63,23 +68,39 @@ def test_momentum_balance_between_the_two_ends(dynamic_run):
     reactions = obs.body_reactions(beam, run)
     held = np.concatenate([beam.base_vertices, beam.moving_vertices])
     free = np.setdiff1d(np.arange(len(mass)), held)
+    positions = run.positions[1:]
 
     acceleration = np.diff(run.velocities, axis=0) / dt  # (K, V, 3)
     inertial = mass[None, :, None] * (acceleration - gravity)
-    scale = np.abs(reactions[:, held].sum(axis=1)).max()
-    assert np.abs(reactions[:, free]).max() < 1e-7 * scale  # converged: no force on free vertices
+    force_scale = np.abs(reactions).max()
+    moment_scale = np.abs(np.cross(positions, reactions)).max()
 
+    # The identity over all vertices: round-off.
+    np.testing.assert_allclose(reactions.sum(axis=1), inertial.sum(axis=1), rtol=0, atol=1e-11 * force_scale * len(mass))
+    np.testing.assert_allclose(
+        np.cross(positions, reactions).sum(axis=1), np.cross(positions, inertial).sum(axis=1),
+        rtol=0, atol=1e-11 * moment_scale * len(mass))
+
+    # Convergence: what is left on the free vertices, against the rollout's own bound.
+    leftover = reactions[:, free]
+    rms = np.sqrt((leftover**2).sum(axis=(1, 2)) / (3 * len(mass)))
+    assert rms.max() <= rollout.RESIDUAL_FLOOR
+    assert np.abs(leftover).max() < 1e-6 * force_scale
+
+    # So the two ends balance inertia and weight, to within that leftover and no worse.
     force = reactions[:, held].sum(axis=1)
-    np.testing.assert_allclose(force, inertial.sum(axis=1), atol=1e-6 * scale)
-    moment = np.cross(run.positions[1:, held], reactions[:, held]).sum(axis=1)
-    expected = np.cross(run.positions[1:], inertial).sum(axis=1)
-    np.testing.assert_allclose(moment, expected, atol=1e-6 * np.abs(moment).max())
+    slack = np.abs(leftover).sum(axis=(1, 2))[:, None] + 1e-11 * force_scale * len(mass)
+    assert np.all(np.abs(force - inertial.sum(axis=1)) <= slack)
+    assert np.abs(force - inertial.sum(axis=1)).max() < 1e-5 * np.abs(force).max()
+    moment = np.cross(positions[:, held], reactions[:, held]).sum(axis=1)
+    expected = np.cross(positions, inertial).sum(axis=1)
+    assert np.abs(moment - expected).max() < 1e-5 * np.abs(moment).max()
 
     # Inertia and gravity are both visible in this run, not lost in the tolerance.
     weight = mass.sum() * np.linalg.norm(gravity[0])
     momentum_rate = (mass[None, :, None] * acceleration).sum(axis=1)
     assert np.abs(momentum_rate).max() > 0.05 * weight
-    assert weight > 1e3 * 1e-6 * scale
+    assert weight > 1e3 * 1e-5 * np.abs(force).max()
 
 
 @pytest.mark.cuda

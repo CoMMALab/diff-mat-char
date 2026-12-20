@@ -38,6 +38,16 @@ STOP_ABSOLUTE = 1.0e-10
 STOP_RATIO = 1.0e-9
 
 
+#: The largest free residual (RMS nodal force, N) a step may end with. The two stop tolerances
+#: above are targets the solver does not always reach: its line search compares energy values,
+#: which cannot resolve the last digits, and a few steps in a hundred leave the Newton loop
+#: through the stall exit with a residual between 1e-10 and 1e-8 (measured over repeated
+#: rollouts; switching the stall exit off does not get lower, it only spends the pass budget).
+#: The solver reports those steps as converged. ``roll_out`` holds them to this bound instead of
+#: taking that on trust. For scale: nodal forces are of order 1 N and the sensor resolves 1e-2 N.
+RESIDUAL_FLOOR = 1.0e-7
+
+
 def default_solver() -> NewtonMkSolver:
     return NewtonMkSolver(NewtonMkOptions(stop_absolute=STOP_ABSOLUTE, stop_ratio=STOP_RATIO))
 
@@ -77,6 +87,12 @@ def roll_out(specimen: Specimen, moving_positions, solver: NewtonMkSolver | None
         previous = step_positions
         result = solver.step(problem, state, carry, prescribed_position=jnp.asarray(target),
                              prescribed_velocity=jnp.asarray(velocity))
+        report = result.carry.report
+        if not report.residual <= RESIDUAL_FLOOR:
+            raise RuntimeError(
+                f"roll_out: the step ending at t = {float(result.state.time):g} s left a free residual of "
+                f"{report.residual:.3e} N, above RESIDUAL_FLOOR ({RESIDUAL_FLOOR:g}); "
+                f"{'it left through the stall exit' if report.stalled else 'the solver accepted it'}")
         if observer is not None:
             observer(solver, problem, state, result)
         state, carry = result.state, result.carry
