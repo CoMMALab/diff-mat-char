@@ -17,7 +17,11 @@ from diff_vbd.model import DirichletSpec, SimulationProblem
 from diff_vbd.setup.boundary_conditions import assemble_dirichlet_boundary_conditions
 from diff_vbd.setup.mesh_io import parse_gmsh22_binary_tets
 from diff_vbd.setup.problem_builder import assemble_problem
-from diff_vbd.setup.selector_io import classify_selector_vertices, parse_binary_stl_mesh
+from diff_vbd.setup.selector_io import (
+    SelectorVertexMembership,
+    classify_selector_vertices,
+    parse_binary_stl_mesh,
+)
 
 from diff_mat_char.experiment_design.meshing import ASSETS, beam_mesh_path
 
@@ -64,10 +68,11 @@ class Specimen:
         return dataclasses.replace(self, problem=dataclasses.replace(self.problem, material=material))
 
 
-def load_specimen(
-    mesh_path: Path,
-    base_selector: Path,
-    moving_selector: Path,
+def assemble_specimen(
+    rest,
+    tets,
+    base_vertices,
+    moving_vertices,
     *,
     mu: float,
     lam: float,
@@ -75,19 +80,21 @@ def load_specimen(
     dt: float = 1.0e-2,
     gravity=GRAVITY,
 ) -> Specimen:
-    """Assemble a specimen from a Gmsh 2.2 tet mesh and two closed STL selector volumes."""
-    rest, tets = parse_gmsh22_binary_tets(mesh_path, dtype=jnp.float64)
+    """Assemble a specimen from mesh arrays and the vertex indices of its two held regions."""
+    rest = jnp.asarray(rest, dtype=jnp.float64)
+    count = rest.shape[0]
     memberships = []
-    for name, path in ((BASE, base_selector), (MOVING, moving_selector)):
-        selector = parse_binary_stl_mesh(path)
-        membership = classify_selector_vertices(rest, selector)
-        if np.asarray(membership.vertex_indices).size == 0:
-            raise ValueError(f"selector {path} picks no vertex of {mesh_path}")
-        memberships.append(type(membership)(name, membership.vertex_indices, membership.vertex_mask, membership.stats))
-    moving_vertices = np.sort(np.asarray(memberships[1].vertex_indices))
+    for name, indices in ((BASE, base_vertices), (MOVING, moving_vertices)):
+        indices = np.sort(np.asarray(indices, dtype=np.int64))
+        if indices.size == 0:
+            raise ValueError(f"the {name} region holds no vertex")
+        mask = np.zeros(count, dtype=bool)
+        mask[indices] = True
+        memberships.append(SelectorVertexMembership(name, jnp.asarray(indices), jnp.asarray(mask)))
+    base_vertices, moving_vertices = (np.asarray(m.vertex_indices) for m in memberships)
 
-    # The base never moves. The driven face is an "array" group: its targets are data, and the
-    # rollout replaces them every step.
+    # The base never moves. The driven region is an "array" group: its targets are data, and
+    # the rollout replaces them every step.
     boundary = assemble_dirichlet_boundary_conditions(
         rest,
         memberships,
@@ -102,12 +109,24 @@ def load_specimen(
     rest_np = np.asarray(rest)
     return Specimen(
         problem=problem,
-        base_vertices=np.sort(np.asarray(memberships[0].vertex_indices)),
+        base_vertices=base_vertices,
         moving_vertices=moving_vertices,
-        # The middle of the face's bounding box: the vertex mean of an unstructured face mesh
-        # is not its centre.
+        # The middle of the region's bounding box: the vertex mean of an unstructured mesh is
+        # not its centre.
         moving_center=0.5 * (rest_np[moving_vertices].min(axis=0) + rest_np[moving_vertices].max(axis=0)),
     )
+
+
+def load_specimen(mesh_path: Path, base_selector: Path, moving_selector: Path, **options) -> Specimen:
+    """Assemble a specimen from a Gmsh 2.2 tet mesh and two closed STL selector volumes."""
+    rest, tets = parse_gmsh22_binary_tets(mesh_path, dtype=jnp.float64)
+    picked = []
+    for path in (base_selector, moving_selector):
+        membership = classify_selector_vertices(rest, parse_binary_stl_mesh(path))
+        if np.asarray(membership.vertex_indices).size == 0:
+            raise ValueError(f"selector {path} picks no vertex of {mesh_path}")
+        picked.append(np.asarray(membership.vertex_indices))
+    return assemble_specimen(rest, tets, picked[0], picked[1], **options)
 
 
 def load_beam(size: float = 1.6, *, youngs_modulus: float = YOUNGS_MODULUS,

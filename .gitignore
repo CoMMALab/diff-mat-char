@@ -234,6 +234,7 @@ distilled_warp.json
 tests/baselines/*
 !tests/baselines/capture_legacy.py
 !tests/baselines/legacy_*
+!tests/baselines/tet_vs_legacy.json
 
 # Shell scripts & cluster job logs
 *.sh
@@ -243,3 +244,7 @@ tests/baselines/*
 # OS / IDE
 .DS_Store
 .claude/
+
+# Fine strip meshes for the legacy comparison: regenerated on demand
+# (diff_mat_char.experiment_design.legacy_comparison), too large to commit.
+assets/schumacher/strip_h0.*.msh

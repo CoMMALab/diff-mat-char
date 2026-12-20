@@ -35,14 +35,42 @@ def _session():
     return gmsh
 
 
-def tetrahedralize_step(step_path: Path, msh_path: Path, size: float) -> tuple[int, int]:
+def tetrahedralize_step(step_path: Path, msh_path: Path, size: float, *, solid: str | None = None,
+                        split_x: tuple[float, ...] = ()) -> tuple[int, int]:
     """Mesh the solids of ``step_path`` with linear tets of edge length about ``size`` (mm).
+
+    ``solid`` keeps only the solid whose name ends with it (a STEP file may hold several).
+    ``split_x`` cuts the geometry at those x planes first, so that the mesh has faces on them
+    and a region "x beyond the plane" is bounded by element faces.
 
     Writes a Gmsh 2.2 binary file holding only the tets and returns ``(vertices, tets)``.
     """
     gmsh = _session()
     try:
         volumes = _import_step(gmsh, Path(step_path))
+        if solid is not None:
+            keep = [tag for tag in volumes if gmsh.model.getEntityName(3, tag).split("/")[-1] == solid]
+            if len(keep) != 1:
+                raise ValueError(f"{step_path} has no single solid named {solid!r}")
+            gmsh.model.occ.remove([(3, tag) for tag in volumes if tag not in keep], recursive=True)
+            gmsh.model.occ.synchronize()
+            volumes = keep
+        if split_x:
+            x0, y0, z0, x1, y1, z1 = gmsh.model.getBoundingBox(3, volumes[0])
+            pad = 1.0
+            planes = [(2, gmsh.model.occ.addRectangle(0.0, 0.0, 0.0, 1.0, 1.0)) for _ in split_x]
+            for (_, tag), x in zip(planes, split_x):
+                # A unit square in the xy plane, stretched over the section and stood up at x.
+                gmsh.model.occ.dilate([(2, tag)], 0.0, 0.0, 0.0, z1 - z0 + 2 * pad, y1 - y0 + 2 * pad, 1.0)
+                gmsh.model.occ.rotate([(2, tag)], 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.5707963267948966)
+                gmsh.model.occ.translate([(2, tag)], x, y0 - pad, z0 - pad)
+            pieces, _ = gmsh.model.occ.fragment([(3, tag) for tag in volumes], planes)
+            gmsh.model.occ.synchronize()
+            volumes = [tag for dim, tag in pieces if dim == 3]
+            # The parts of the cutting squares outside the solid are left over as free surfaces.
+            used = {tag for dim, tag in gmsh.model.getBoundary([(3, v) for v in volumes], combined=False, oriented=False)}
+            gmsh.model.removeEntities(
+                [(2, tag) for _, tag in gmsh.model.getEntities(2) if tag not in used], recursive=True)
         # One physical group, so the file carries the tets and not the boundary elements.
         gmsh.model.addPhysicalGroup(3, volumes, tag=1)
         gmsh.option.setNumber("Mesh.MeshSizeMin", size)
@@ -77,6 +105,17 @@ def step_to_selector_stl(step_path: Path, stl_path: Path, size: float) -> None:
 
 def beam_mesh_path(size: float) -> Path:
     return ASSETS / "beam" / f"beam_h{size:g}.msh"
+
+
+def strip_mesh_path(size: float) -> Path:
+    return ASSETS / "schumacher" / f"strip_h{size:g}.msh"
+
+
+def build_strip_mesh(size: float) -> tuple[int, int]:
+    """The 80 x 20 x 2 mm Schumacher strip, with element faces on the bond lines x = -30 and 30."""
+    return tetrahedralize_step(
+        ASSETS / "schumacher" / "Schumacher2020.step", strip_mesh_path(size), size,
+        solid="sample", split_x=(-30.0, 30.0))
 
 
 def build_beam_assets(sizes=(5.0, 2.5, 1.6)) -> None:

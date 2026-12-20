@@ -13,18 +13,6 @@ from diff_vbd.solver.reactions import reaction_forces
 LENGTH, AREA = 80.0, 400.0
 
 
-def _has_newton_mk() -> bool:
-    try:
-        from diff_vbd.solver.newton_mk import library
-
-        return jax.default_backend() == "gpu" and library.jaxlib_cuda()[1] is not None
-    except Exception:
-        return False
-
-
-needs_cuda = pytest.mark.skipif(not _has_newton_mk(), reason="needs a CUDA device and newton_mk")
-
-
 def uniaxial_force(material, stretch: float, area: float) -> float:
     """Axial force of a bar in uniaxial stress: the lateral stretch is solved for zero lateral stress."""
     def psi(lateral, axial):
@@ -51,7 +39,6 @@ def test_selectors_pick_exactly_the_end_faces(size):
     np.testing.assert_array_equal(held, np.repeat(expected[:, None], 3, axis=1))
 
 
-@needs_cuda
 @pytest.mark.cuda
 def test_slow_axial_pull_matches_the_uniaxial_prediction():
     """A 5 mm pull over 5 s, then a hold: the axial force is within 5% of uniaxial stress.

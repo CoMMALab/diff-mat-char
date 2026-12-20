@@ -24,8 +24,17 @@ class Rollout(NamedTuple):
     residuals: np.ndarray  # (K,)
 
 
+#: Absolute stop tolerance on the free residual (RMS nodal force, N). ``newton_mk``'s own stop
+#: test is relative to the residual at the step's start position. A boundary-driven step that
+#: starts at equilibrium has a start residual of round-off, so that threshold cannot be met and
+#: every step runs to the rounding floor (or, on fine meshes, out of passes). Measured on the
+#: 1.6 mm beam: at 1e-10 the reaction force agrees with the rounding-floor solve to 1e-13
+#: relative, in 3.4 Newton passes a step instead of 5.2.
+STOP_ABSOLUTE = 1.0e-10
+
+
 def default_solver() -> NewtonMkSolver:
-    return NewtonMkSolver(NewtonMkOptions())
+    return NewtonMkSolver(NewtonMkOptions(stop_absolute=STOP_ABSOLUTE))
 
 
 def roll_out(specimen: Specimen, moving_positions, solver: NewtonMkSolver | None = None) -> Rollout:
