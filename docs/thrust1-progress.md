@@ -13,8 +13,8 @@ iteration. Maths: `thrust1.md` (repo root, untracked). Solver: `external/diff-vb
 | 3 | Six-DoF boundary motion (`trajectory.py`) | **done** (`9fdc0e4`) |
 | 4 | Six-axis wrench (`observations.py`) | **done** (`3b71637`) |
 | 5 | Sensitivities by finite differences | **done** (`555566a`) |
-| 6 | Fisher information and recovery | next |
-| 7 | `tangent_step` in diff-vbd | |
+| 6 | Fisher information and recovery | **done** (`839eb64`) |
+| 7 | `tangent_step` in diff-vbd | next |
 | 8 | Trajectory optimization | |
 | 9 | Demo script and figure | |
 
@@ -56,6 +56,13 @@ None blocking.
 - `lam` is weakly observed: in noise units the largest `lam` sensitivity is 15 against 1826
   for `mu` on the test trajectory (5 mm beam). Expect step 6's information matrix to be
   strongly anisotropic and the D-optimal design to be mostly about `lam`.
+- **Costs to plan steps 7 to 9 around** (5 mm beam, 60 steps): one rollout about 0.5 s; one
+  finite-difference linearization (five rollouts) about 2.5 s; one Monte Carlo recovery about
+  1.5 s; 400 recoveries 10 minutes. On the 1.6 mm mesh a step costs roughly 2 to 3 times
+  more. The slow Monte Carlo test (`-m slow`) takes 4 minutes.
+- `estimate.WrenchModel(specimen, spline, sensitivity_function=...)` is the seam for step 7:
+  pass the tangent-based sensitivity function there and the estimator, the information matrix
+  and the Monte Carlo use it unchanged.
 - **Shared GPU.** The user runs other jobs on the card (seen: `drop_gpu.py`). JAX's default
   preallocation then fails with an out-of-memory inside a kernel. `tests/conftest.py` sets
   `XLA_PYTHON_CLIENT_PREALLOCATE=false`; for scripts, prefix the command with it.
@@ -205,3 +212,34 @@ None blocking.
   largest wrench component.
 - Tests: `tests/test_experiment_design_sensitivities.py` (2 pass, both need the GPU; run
   twice, passed twice).
+
+## Step 6: Fisher information and recovery (done)
+
+- `experiment_design/information.py`: `fisher_information(jacobian, noise)`, `log_det`,
+  `cramer_rao_bound`, `standard_errors`.
+- `experiment_design/estimate.py`: `WrenchModel` (forward model plus linearization),
+  `estimate_parameters` (weighted Gauss-Newton; stops when an update is below 1e-3
+  Cramer-Rao standard errors; `refresh_jacobian=False` keeps the first Jacobian so later
+  iterations cost one rollout), `monte_carlo`.
+- Test trajectory: 5 mm beam, dt = 2 ms, 0.12 s six-DoF motion under gravity, 60 steps,
+  placeholder Mini40 noise.
+- Check, positive semidefinite: symmetric to the last bit and non-negative eigenvalues on
+  random sensitivities; on the real trajectory the eigenvalues are 1.18e3 and 9.00e7
+  (log det 25.3867).
+- Cramer-Rao bound there: standard error 2.99e-4 MPa on mu (0.066%) and 2.91e-2 MPa on lam
+  (0.72%), correlation -0.936.
+- Check, noise-free recovery: from mu 20% high and lam 30% low, four Gauss-Newton iterations
+  reach the truth to 3e-8 standard errors.
+- Check, Monte Carlo against the bound (start at the truth, frozen Jacobian):
+
+  | Samples | Variance / bound (mu, lam) | Sampling error | Correlation | Mean chi-square (2 expected) |
+  |---|---|---|---|---|
+  | 100 | 0.963, 0.926 | 0.142 | -0.924 | 2.07 |
+  | 200 | 0.965, 0.938 | 0.100 | -0.936 | 1.90 |
+  | 400 | 1.053, 1.023 | 0.071 | -0.936 | 2.08 |
+
+  The mean error is within 1.7 standard errors of the mean in every row. Keeping the first
+  Jacobian changes an estimate by under 1% of a standard error against full Gauss-Newton.
+  (A 40-sample pilot gave a ratio of 1.42, which was sampling luck at an uncertainty of 0.23.)
+- Tests: `tests/test_experiment_design_information.py` (6 pass: 4 on CPU, 2 on the GPU, one
+  of them the slow 150-sample Monte Carlo).
