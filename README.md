@@ -17,8 +17,14 @@ Vertex Block Descent solver, vendored as a git submodule under
 git clone https://github.com/CoMMALab/diff-mat-char
 cd diff-mat-char
 git submodule update --init      # not --recursive, see below
-uv sync --extra cuda             # CUDA 12 GPU wheels; plain `uv sync` for CPU
+uv sync --extra cuda             # CUDA 13 GPU wheels; plain `uv sync` for CPU
+uv run python -m diff_vbd.solver.newton_mk.build   # once per machine, GPU only
 ```
+
+The last line compiles the CUDA kernels of diff-vbd's `newton_mk` solver into
+`~/.cache/diff_vbd/newton_mk/`. It needs an `nvcc` of the same CUDA major version as the
+installed JAX plugin (CUDA 13), and must be rerun whenever the kernels' sources change, for
+example after updating the submodule.
 
 `uv sync` creates `.venv`, installs the versions pinned in `uv.lock`, and installs both this
 package and `external/diff-vbd` in editable mode, so edits to either are live. Run things
@@ -37,7 +43,9 @@ Optional extras: `distill` (PySR symbolic distillation), `tracking` (Weights & B
 ```bash
 git -C external/diff-vbd pull origin main   # or check out the commit you want
 git add external/diff-vbd                   # record the new pin
-uv run pytest external/diff-vbd/tests       # the solver's own suite
+uv sync --extra cuda                        # pick up any dependency changes
+uv run pytest external/diff-vbd/tests       # the solver's own suite (CPU-safe part)
+PYTHON=$PWD/.venv/bin/python external/diff-vbd/tools/newton_mk_gpu_check.sh   # rebuild + GPU tests
 ```
 
 ## Fitting models to `disp_smoothed.csv`

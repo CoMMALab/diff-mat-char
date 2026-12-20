@@ -22,15 +22,17 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-cuda = ["jax[cuda12]>=0.4.28"]
+# Delegated to diff-vbd so the CUDA major always matches what its newton_mk kernels build against.
+cuda = ["diff-vbd[cuda]"]
 distill = ["pysr", "sympy"]
 tracking = ["wandb"]
 # XDMF/HDF5 trajectory export from diff-vbd, for ParaView.
 viz = ["diff-vbd[viz]"]
 
 [dependency-groups]
-# diff-vbd[viz] is here because diff-vbd's own export tests need h5py.
-dev = ["pytest>=8.0", "pytest-timeout", "diff-vbd[viz]"]
+# The diff-vbd extras are here because diff-vbd's own tests need them: h5py for the
+# export tests (viz), equinox for the NeDO solver tests (train).
+dev = ["pytest>=8.0", "pytest-timeout", "diff-vbd[viz,train]"]
 
 [project.scripts]
 dmc-fit = "diff_mat_char.fitting:main"
