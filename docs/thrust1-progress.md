@@ -15,8 +15,8 @@ iteration. Maths: `thrust1.md` (repo root, untracked). Solver: `external/diff-vb
 | 5 | Sensitivities by finite differences | **done** (`555566a`) |
 | 6 | Fisher information and recovery | **done** (`839eb64`) |
 | 7 | `tangent_step` in diff-vbd | **done** (`f891244`, diff-vbd `44c9045`) |
-| 8 | Trajectory optimization | next |
-| 9 | Demo script and figure | |
+| 8 | Trajectory optimization | **done** (`d93f329`) |
+| 9 | Demo script and figure | next |
 
 ## Open questions for the user
 
@@ -45,6 +45,17 @@ None blocking.
   **For step 7:** `gradient.step_is_trusted` uses the same start residual, so it will refuse
   these steps. `tangent_step` needs a trust test that works for prescribed-motion steps
   (for example against the residual at the first iterate, `report.guess_residual`).
+- **For step 9:** the design to demonstrate is `assets/designs/beam_d_optimal.json` (keys
+  `axial pull`, `pull with twist`, `optimized`; `optimize.load_controls` reads it). Setup:
+  5 mm beam, dt = 0.02 s, duration 2 s (100 steps), `optimize.DesignProblem`. One evaluation
+  is 2.4 s; a Monte Carlo recovery is one or two plain rollouts (about 1 s each here), so 300
+  recoveries per trajectory is about 10 minutes and three trajectories about half an hour:
+  run it in the background. matplotlib is already a dependency.
+- **Motion limits are an assumption.** `optimize.RIG_LIMITS` uses the rig config's `contact`
+  limits (0.02 m/s, 0.05 m/s^2), on the reading that the sensor is in the load path with a
+  specimen attached; the free-space limits are 2 m/s and 2 m/s^2. The config has no angular
+  limits, so rotations are bounded only in size (0.5 rad bending, 0.8 rad twist). The user
+  has been told and has not confirmed.
 - **Do not chain a commit after a piped test command.** `pytest ... | tail -1 && git commit`
   commits whatever the tests did, because the pipe's status is `tail`'s. Step 7 was committed
   and pushed that way on a run with one failure. Run the tests, read the result, then commit
@@ -313,3 +324,44 @@ None blocking.
   unrelated to the tangent and fixed in `1a25180`; the step 7 checks themselves passed in that run
   and in every run since (whole suite: 24 of 24, seven runs out of eight before the fix, three
   of three after).
+
+## Step 8: trajectory optimization (done)
+
+- `experiment_design/optimize.py`: `Limits` / `RIG_LIMITS`; `DesignProblem(specimen, duration,
+  control_points=3)` with `.evaluate(control)` (one linearized rollout, returns `Evaluation`
+  with `log_det`, `information`, `usage` of each of the 8 limits, `feasible`) and
+  `.best_feasible()`; `manual_baselines()`; `optimize_trajectory(problem, start,
+  max_evaluations)` (scipy COBYQA in the unit box, constraints `usage <= 1`); `save_design` /
+  `load_controls`; CLI `uv run python -m diff_mat_char.experiment_design.optimize`.
+- Setup: 5 mm beam, dt = 0.02 s, 2 s, three control points (18 variables), placeholder Mini40
+  noise, start at the pull-with-twist baseline, budget 300.
+- Result:
+
+  | Trajectory | Log det | Std error mu (MPa) | Std error lam (MPa) | Largest limit use |
+  |---|---|---|---|---|
+  | Axial pull, 3 mm | 21.520 | 2.96e-3 | 3.65e-1 | 0.834 (Fz) |
+  | Pull 3 mm + twist 0.6 rad | 25.982 | 3.56e-4 | 4.26e-2 | 0.823 (Fz) |
+  | Optimized | 32.492 | 6.79e-5 | 4.28e-3 | 0.99993 (Fy), 0.9995 (Fx) |
+
+  True values: mu = 0.4517, lam = 4.0655 MPa. The optimized trajectory improves the standard
+  errors over the axial pull by 44x (mu) and 85x (lam), and over pull with twist by 5.2x and
+  10x. It uses 69% of the axial force limit, 50% and 56% of the bending torque limits, 10% of
+  the twist torque limit, 32% of the speed limit and 63% of the acceleration limit.
+- Optimized control points (mm, rad): `[1.346, -0.651, 3.320, -0.337, 0.198, 0.631]`,
+  `[1.257, 1.002, 2.278, -0.440, -0.184, 0.041]`, `[3.135, 1.606, 1.906, -0.328, -0.500,
+  0.501]`. One rotation component sits on its box bound (-0.5 rad), so the box, not only the
+  rig, shapes the answer.
+- Run: 370 simulated trajectories in 976 s, none failed, 112 inside the limits. The budget
+  was 300; COBYQA ran past it. Best feasible value by evaluation count: 26.0 (start), 29.9
+  (40), 31.6 (60), 32.1 (150), 32.4 (250), 32.5 (300). Re-evaluating the result three times
+  gives the same log det to 1e-10.
+- What the candidates showed: bending is where the information is (pull + 0.3 rad bend alone
+  scores 31.1), and the lateral force limits are what bind.
+- Check: optimized log det 32.49 beats axial pull (21.52) and pull with twist (25.98), and no
+  limit is exceeded. The test re-simulates the committed file and requires a margin of 5 in
+  log det (more than 100x in the determinant) over each baseline.
+- Caveats: the design is locally optimal for the assumed (mu, lam) and the placeholder noise,
+  on the 5 mm mesh (about 5% too stiff, see step 1). It sits exactly on two force limits, so
+  on hardware it has no margin for a stiffer specimen than assumed.
+- Tests: `tests/test_experiment_design_optimize.py` (7 pass: 5 on CPU, 2 on the GPU, one of
+  them a slow 45-evaluation optimization).
