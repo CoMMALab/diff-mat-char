@@ -26,13 +26,15 @@ dependencies = [
 cuda = ["diff-vbd[cuda]"]
 distill = ["pysr", "sympy"]
 tracking = ["wandb"]
+# Tetrahedralising specimens from STEP CAD (diff_mat_char.experiment_design.meshing).
+mesh = ["gmsh>=4.11"]
 # XDMF/HDF5 trajectory export from diff-vbd, for ParaView.
 viz = ["diff-vbd[viz]"]
 
 [dependency-groups]
 # The diff-vbd extras are here because diff-vbd's own tests need them: h5py for the
 # export tests (viz), equinox for the NeDO solver tests (train).
-dev = ["pytest>=8.0", "pytest-timeout", "diff-vbd[viz,train]"]
+dev = ["pytest>=8.0", "pytest-timeout", "diff-vbd[viz,train]", "gmsh>=4.11"]
 
 [project.scripts]
 dmc-fit = "diff_mat_char.fitting:main"
@@ -52,6 +54,7 @@ diff-vbd = { path = "external/diff-vbd", editable = true }
 testpaths = ["tests"]
 markers = [
     "slow: marks tests as slow (requires cluster resources, deselect with '-m \"not slow\"')",
+    "cuda: needs a CUDA device and the built newton_mk libraries",
 ]
 timeout = 600
 timeout_method = "signal"

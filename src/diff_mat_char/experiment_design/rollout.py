@@ -1,0 +1,67 @@
+"""Time-stepping a specimen through ``newton_mk`` with the driven face prescribed per step."""
+
+from __future__ import annotations
+
+import dataclasses
+from typing import NamedTuple
+
+import jax.numpy as jnp
+import numpy as np
+
+from diff_vbd.setup.problem_builder import initial_state
+from diff_vbd.solver.newton_mk import NewtonMkOptions, NewtonMkSolver
+
+from diff_mat_char.experiment_design.specimen import Specimen
+
+
+class Rollout(NamedTuple):
+    """States of a prescribed-motion run. ``positions[0]`` is the start state."""
+
+    positions: np.ndarray  # (K + 1, V, 3)
+    velocities: np.ndarray  # (K + 1, V, 3)
+    #: Newton passes and final free residual of each step, for diagnostics.
+    passes: np.ndarray  # (K,)
+    residuals: np.ndarray  # (K,)
+
+
+def default_solver() -> NewtonMkSolver:
+    return NewtonMkSolver(NewtonMkOptions())
+
+
+def roll_out(specimen: Specimen, moving_positions, solver: NewtonMkSolver | None = None) -> Rollout:
+    """Step the specimen from rest while the driven face follows ``moving_positions``.
+
+    ``moving_positions`` is ``(K, M, 3)``: the position of every driven vertex (rows ordered
+    like ``specimen.moving_vertices``) at the end of each of the ``K`` steps. The boundary
+    velocity of a step is the discrete one, ``(b_k - b_{k-1}) / h``, which is what the
+    solver's own velocity update produces for the free vertices.
+    """
+    solver = default_solver() if solver is None else solver
+    problem = specimen.problem
+    dt = float(problem.solver.dt)
+    rest = np.asarray(problem.mesh.rest_positions)
+    moving = specimen.moving_vertices
+    moving_positions = np.asarray(moving_positions, dtype=np.float64)
+    if moving_positions.ndim != 3 or moving_positions.shape[1:] != (moving.size, 3):
+        raise ValueError(
+            f"moving_positions must have shape (K, {moving.size}, 3), got {moving_positions.shape}")
+
+    state = initial_state(problem)
+    carry = solver.init_carry(problem, state)
+    positions, velocities = [np.asarray(state.position)], [np.asarray(state.velocity)]
+    passes, residuals = [], []
+    target = rest.copy()  # rest everywhere; only Dirichlet rows are read
+    previous = rest[moving]
+    for step_positions in moving_positions:
+        target[moving] = step_positions
+        velocity = np.zeros_like(rest)
+        velocity[moving] = (step_positions - previous) / dt
+        previous = step_positions
+        carry = dataclasses.replace(carry, fixed_targets=(jnp.asarray(target), jnp.asarray(velocity)))
+        result = solver.step(problem, state, carry)
+        state, carry = result.state, result.carry
+        positions.append(np.asarray(state.position))
+        velocities.append(np.asarray(state.velocity))
+        passes.append(carry.report.passes)
+        residuals.append(carry.report.residual)
+    return Rollout(np.stack(positions), np.stack(velocities), np.asarray(passes), np.asarray(residuals))

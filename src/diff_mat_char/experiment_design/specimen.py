@@ -1,0 +1,119 @@
+"""The test specimen as a diff-vbd problem: mesh, the two fixture interfaces, material.
+
+The beam is a 20 x 20 x 80 mm bar along z. Its z = 0 face is bonded to the fixed base
+and its z = 80 face to the moving fixture that carries the force/torque sensor. Both
+faces are fully prescribed Dirichlet groups; there are no rigid regions and no contact.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+
+import jax.numpy as jnp
+import numpy as np
+
+from diff_vbd.model import DirichletSpec, SimulationProblem
+from diff_vbd.setup.boundary_conditions import assemble_dirichlet_boundary_conditions
+from diff_vbd.setup.mesh_io import parse_gmsh22_binary_tets
+from diff_vbd.setup.problem_builder import assemble_problem
+from diff_vbd.setup.selector_io import classify_selector_vertices, parse_binary_stl_mesh
+
+from diff_mat_char.experiment_design.meshing import ASSETS, beam_mesh_path
+
+#: Starting material: Young's modulus (MPa), Poisson ratio, density (tonne/mm^3).
+YOUNGS_MODULUS = 1.31
+POISSON_RATIO = 0.45
+DENSITY = 1.07e-9
+#: Gravity in mm/s^2. The bar stands on its base with the moving fixture on top.
+GRAVITY = (0.0, 0.0, -9810.0)
+
+BASE = "base_bc"
+MOVING = "moving_bc"
+
+
+def lame_parameters(youngs_modulus: float, poisson_ratio: float) -> tuple[float, float]:
+    """``(mu, lam)`` in the units of ``youngs_modulus``."""
+    mu = youngs_modulus / (2.0 * (1.0 + poisson_ratio))
+    lam = youngs_modulus * poisson_ratio / ((1.0 + poisson_ratio) * (1.0 - 2.0 * poisson_ratio))
+    return mu, lam
+
+
+@dataclass(frozen=True)
+class Specimen:
+    """A solver-ready problem plus what the experiment needs to know about its interfaces."""
+
+    problem: SimulationProblem
+    #: Vertex indices of the fixed and the driven face, ascending.
+    base_vertices: np.ndarray
+    moving_vertices: np.ndarray
+    #: Centre of the driven face at rest: the fixture's pivot and the sensor frame's origin.
+    moving_center: np.ndarray
+
+    @property
+    def rest_positions(self) -> np.ndarray:
+        return np.asarray(self.problem.mesh.rest_positions)
+
+    def with_material(self, mu: float, lam: float) -> "Specimen":
+        """The same specimen with other Lame parameters (the density is kept)."""
+        import dataclasses
+
+        dtype = self.problem.material.mu.dtype
+        material = dataclasses.replace(
+            self.problem.material, mu=jnp.asarray(mu, dtype), lam=jnp.asarray(lam, dtype))
+        return dataclasses.replace(self, problem=dataclasses.replace(self.problem, material=material))
+
+
+def load_specimen(
+    mesh_path: Path,
+    base_selector: Path,
+    moving_selector: Path,
+    *,
+    mu: float,
+    lam: float,
+    density: float = DENSITY,
+    dt: float = 1.0e-2,
+    gravity=GRAVITY,
+) -> Specimen:
+    """Assemble a specimen from a Gmsh 2.2 tet mesh and two closed STL selector volumes."""
+    rest, tets = parse_gmsh22_binary_tets(mesh_path, dtype=jnp.float64)
+    memberships = []
+    for name, path in ((BASE, base_selector), (MOVING, moving_selector)):
+        selector = parse_binary_stl_mesh(path)
+        membership = classify_selector_vertices(rest, selector)
+        if np.asarray(membership.vertex_indices).size == 0:
+            raise ValueError(f"selector {path} picks no vertex of {mesh_path}")
+        memberships.append(type(membership)(name, membership.vertex_indices, membership.vertex_mask, membership.stats))
+    moving_vertices = np.sort(np.asarray(memberships[1].vertex_indices))
+
+    # The base never moves. The driven face is an "array" group: its targets are data, and the
+    # rollout replaces them every step.
+    boundary = assemble_dirichlet_boundary_conditions(
+        rest,
+        memberships,
+        [DirichletSpec(BASE, "position"), DirichletSpec(MOVING, "array")],
+        dirichlet_values={MOVING: np.zeros((moving_vertices.size, 3))},
+    )
+    problem = assemble_problem(
+        rest, tets, boundary,
+        dt=dt, external_acceleration=gravity, mu=mu, lam=lam, density=density,
+        contact_enabled=False,
+    )
+    rest_np = np.asarray(rest)
+    return Specimen(
+        problem=problem,
+        base_vertices=np.sort(np.asarray(memberships[0].vertex_indices)),
+        moving_vertices=moving_vertices,
+        # The middle of the face's bounding box: the vertex mean of an unstructured face mesh
+        # is not its centre.
+        moving_center=0.5 * (rest_np[moving_vertices].min(axis=0) + rest_np[moving_vertices].max(axis=0)),
+    )
+
+
+def load_beam(size: float = 1.6, *, youngs_modulus: float = YOUNGS_MODULUS,
+              poisson_ratio: float = POISSON_RATIO, **options) -> Specimen:
+    """The 20 x 20 x 80 mm beam at tet edge length ``size`` mm (a committed mesh)."""
+    mu, lam = lame_parameters(youngs_modulus, poisson_ratio)
+    beam = ASSETS / "beam"
+    return load_specimen(
+        beam_mesh_path(size), beam / f"{BASE}.stl", beam / f"{MOVING}.stl", mu=mu, lam=lam, **options)
