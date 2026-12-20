@@ -16,11 +16,28 @@ iteration. Maths: `thrust1.md` (repo root, untracked). Solver: `external/diff-vb
 | 6 | Fisher information and recovery | **done** (`839eb64`) |
 | 7 | `tangent_step` in diff-vbd | **done** (`f891244`, diff-vbd `44c9045`) |
 | 8 | Trajectory optimization | **done** (`d93f329`) |
-| 9 | Demo script and figure | next |
+| 9 | Demo script and figure | **done** (`d726beb`) |
+
+**All nine steps are done.** The demonstration is
+`uv run python -m diff_mat_char.experiment_design.demo`; its committed output is in
+`docs/figures`.
 
 ## Open questions for the user
 
-None blocking.
+These do not block anything; each changes numbers, not the method.
+
+1. **Sensor noise.** The covariance is a placeholder (one Mini40 resolution step per axis).
+   `ati_mini40_driver/scripts/noise_floor.py` on the rig gives the real one; put it in
+   `observations.MINI40_SI_40_2` (or pass a `SensorNoise`) and rerun `optimize` and `demo`.
+2. **Motion limits.** `optimize.RIG_LIMITS` uses the rig config's `contact` limits (0.02 m/s,
+   0.05 m/s^2). The config has no angular limits; rotations are boxed at 0.5 rad (bending)
+   and 0.8 rad (twist), and the optimized design touches the bending bound.
+3. **Rig orientation.** Gravity is taken along -z (bar upright, moving fixture on top).
+4. **diff-vbd `test_static` bit-identity test** fails on this GPU (passes on CPU). Not
+   changed here.
+5. **Fixture plate.** Only the specimen's wrench is modelled; on hardware the plate between
+   sensor and specimen has to be compensated.
+
 
 ## What the next iteration must know
 
@@ -365,3 +382,45 @@ None blocking.
   on hardware it has no margin for a stiffer specimen than assumed.
 - Tests: `tests/test_experiment_design_optimize.py` (7 pass: 5 on CPU, 2 on the GPU, one of
   them a slow 45-evaluation optimization).
+
+## Step 9: demo script and figure (done)
+
+- `experiment_design/demo.py`: `run(samples, seed)` scores each trajectory of
+  `assets/designs/beam_d_optimal.json` and Monte Carlos it with `estimate.monte_carlo`;
+  `summarize` prints the comparison; `plot` draws the figure; `--replot` redraws from the
+  JSON without simulating. README has an "Experiment-design demonstration" section.
+- Check, clean checkout: a fresh clone, then exactly the README's steps (`git submodule
+  update --init`, `uv sync --extra cuda`, the `newton_mk` build, the demo with `--samples
+  20`). The submodule came up at `44c9045`, the demo wrote its figure and JSON, and the fast
+  tests passed 33 of 33 in the clone. (The clone was of the local repository at the step 9
+  commit before it was pushed; the submodule was fetched from GitHub.)
+- Committed run, `--samples 200 --out docs/figures` (23 minutes; 5 mm beam, 2 s at 50 Hz):
+
+  | Trajectory | Log det | mu: predicted / Monte Carlo (% of mu) | lam: predicted / Monte Carlo (% of lam) | Variance / bound (mu, lam) | Joint (2 expected) |
+  |---|---|---|---|---|---|
+  | Axial pull | 21.520 | 0.655 / 0.621 | 8.99 / 8.21 | 0.90, 0.83 | 27.5 |
+  | Pull with twist | 25.982 | 0.0787 / 0.0782 | 1.048 / 1.044 | 0.99, 0.99 | 2.00 |
+  | Optimized | 32.492 | 0.0150 / 0.0150 | 0.1054 / 0.1032 | 1.00, 0.96 | 2.02 |
+
+  Sampling error on a variance ratio at 200 samples is 0.10 (one sigma). Monte Carlo spread
+  of the optimized trajectory against axial pull: 41.4x tighter in mu, 79.5x in lam; against
+  pull with twist: 5.2x and 10.1x. Log det gain: 10.97 and 6.51.
+- So the goal's two claims hold: the optimized trajectory has the larger D-optimal
+  information, and the recovered parameters tighten to match the prediction.
+- **Axial pull does not fill its predicted region.** Its marginal spreads agree with the
+  bound, but the joint figure is 27.5 instead of 2. Diagnosed: along the well-determined
+  combination of (mu, lam) the fits are biased by 37 standard errors of the mean and 20x
+  over-dispersed, and that error is a quadratic function of the error along the poorly
+  determined combination (correlation -0.955). The fits follow a curve: lam ranges over
+  +-20%, and the model is not linear over that range. A one-step linear estimate has a joint
+  figure of 1.7 on the same data, full Gauss-Newton 35 and the frozen-Jacobian iteration 16
+  (12 samples), so it is the nonlinearity, not the estimator shortcut. The other two
+  trajectories show nothing of the kind (variance ratios 0.96 to 1.07 in both
+  eigen-directions). `summarize` reports the joint figure and flags it.
+- A scare that was not one: at 20 and 24 samples the optimized trajectory's variance ratios
+  were 1.2 and 1.4. At 200 they are 1.00 and 0.96.
+- Figure: made with the dataviz skill's procedure. Three categorical colours, validated for
+  all-pairs colour-vision separation (worst 10.8); marker shape and direct labels also carry
+  identity. First render had a legend over a marker and two colliding labels; fixed.
+- Tests: `tests/test_experiment_design_demo.py` (4 pass on CPU, on made-up results). Whole
+  fast suite: 34 pass.
