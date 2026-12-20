@@ -9,8 +9,8 @@ iteration. Maths: `thrust1.md` (repo root, untracked). Solver: `external/diff-vb
 | # | Step | State |
 |---|------|-------|
 | 1 | Assets and mesh | **done** (`d0b98aa`, diff-vbd `4d76b32`) |
-| 2 | Legacy comparison (Schumacher strip vs hex baselines) | next |
-| 3 | Six-DoF boundary motion (`trajectory.py`) | |
+| 2 | Legacy comparison (Schumacher strip vs hex baselines) | **done** (`9d1ee83`) |
+| 3 | Six-DoF boundary motion (`trajectory.py`) | next |
 | 4 | Six-axis wrench (`observations.py`) | |
 | 5 | Sensitivities by finite differences | |
 | 6 | Fisher information and recovery | |
@@ -36,6 +36,16 @@ None blocking.
 - diff-vbd pushes need SSH. The submodule's push URL is set locally to
   `git@github.com:vindou/diff-vbd.git`; fetch stays HTTPS. A fresh clone needs the same
   `git remote set-url --push`.
+- **Stop tolerance.** `rollout.default_solver()` sets `stop_absolute = 1e-10`. `newton_mk`'s
+  own stop test is `stop_ratio` times the residual at the step's start position; for a
+  boundary-driven step starting at equilibrium that reference is round-off (1e-16), so the
+  threshold is unreachable, every step runs to the rounding floor, and on the 0.35 mm strip
+  the first step ran out of its 100 Newton passes. With the absolute tolerance the beam's
+  reaction force is unchanged to 1e-13 relative and a step takes 3.4 passes instead of 5.2.
+  **For step 7:** `gradient.step_is_trusted` uses the same start residual, so it will refuse
+  these steps. `tangent_step` needs a trust test that works for prescribed-motion steps
+  (for example against the residual at the first iterate, `report.guess_residual`).
+- Tests marked `cuda` are skipped automatically without a GPU (`tests/conftest.py`).
 - One diff-vbd test fails on this GPU and is not ours:
   `test_static.py::test_material_object_and_lame_floats_are_the_same_default_material`
   asserts bit-identical positions and gets a 1.3e-12 relative difference. Upstream CI runs
@@ -68,3 +78,36 @@ None blocking.
   an idealization the bar never reaches, and the discretization error (mostly tet locking
   at nu = 0.45) is about 5% at 5 mm, 2% at 2.5 mm, 1.3% at 1.6 mm and 0.9% at 1.25 mm.
 - Tests: `tests/test_experiment_design_specimen.py` (4 pass; the pull needs the GPU).
+
+## Step 2: legacy comparison (done)
+
+- `uv run python -m diff_mat_char.experiment_design.legacy_comparison` meshes the 80 x 20 x 2
+  mm strip (element faces on the bond lines x = +-30, bonded ends held as in the legacy
+  engine), pulls it quasi-statically through `newton_mk` (dt = 1 s, 3 substeps per sample) at
+  the 20 legacy displacements, and writes `tests/baselines/tet_vs_legacy.json`. Meshes for 2
+  and 1 mm are committed; 0.5 and 0.35 mm are regenerated on demand (git-ignored).
+- Two differences are mixed in the raw comparison: the element, and the energy. The legacy
+  Neo-Hookean is `mu/2 (I1 - 3 - 2 ln J) + lam/2 (ln J)^2`; diff-vbd's is the stable
+  Neo-Hookean. In uniaxial stress at the gauge stretch the stable form is stiffer by 0.08%
+  at 1.4 mm, 1.74% at 15.3 mm and 4.20% at 27.8 mm (46% strain).
+- Force error against the legacy NH curves, at the first / middle / last displacement:
+
+  | Tet size (mm) | Vertices | vs q1_64x16x2 | vs q2_16x4x1 |
+  |---|---|---|---|
+  | 2 | 1,198 | +1.25 / +3.12 / +5.76% | +0.83 / +2.73 / +5.35% |
+  | 1 | 5,138 | +0.06 / +1.89 / +4.46% | -0.35 / +1.50 / +4.05% |
+  | 0.5 | 28,154 | -0.42 / +1.41 / +3.96% | -0.83 / +1.03 / +3.55% |
+  | 0.35 | 69,197 | -0.62 / +1.21 / +3.74% | -1.03 / +0.83 / +3.33% |
+
+- With the energy ratio divided out, the largest error against q2_16x4x1 over all 20
+  samples is 1.10% (2 mm), 0.43% (1 mm), 0.91% (0.5 mm), 1.11% (0.35 mm).
+- Tet locking: the tet force falls under refinement by 1.2% (2 -> 1 mm), 0.49% (1 -> 0.5)
+  and 0.20% (0.5 -> 0.35), the same at small and large strain. Extrapolating, the 2 mm mesh
+  is about 2.3% too stiff, 1 mm about 1.1%, 0.5 mm about 0.6%, 0.35 mm about 0.4%.
+- Conclusion: locking at nu = 0.45 is real but modest on this strip, of the same size as
+  the legacy meshes' own error (its two reference curves differ from each other by 0.4%,
+  and the converged tets land about 1% below them once the energy is accounted for). The
+  dominant difference from the legacy results is the energy. Legacy fitted parameters
+  therefore do not transfer exactly: refitting with the stable form would give a slightly
+  lower modulus.
+- Tests: `tests/test_experiment_design_legacy.py` (2 pass; the sweep needs the GPU).
