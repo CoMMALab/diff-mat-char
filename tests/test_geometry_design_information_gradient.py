@@ -138,3 +138,44 @@ def test_plain_gradient_ascent_increases_log_det_at_every_step():
     values.append(_log_det(beam, motion, params, spline))
     assert np.all(np.diff(values) > 0.0), values
     assert values[-1] - values[0] > 0.05
+
+
+@pytest.mark.cuda
+def test_wrench_and_stretch_costs_ride_the_same_reverse_pass():
+    """The two mechanical costs, each made active, differentiate correctly along field directions.
+
+    Each cost's share of the gradient (with it, minus without) against a central difference of
+    the cost's own value over rollouts on the moved meshes.
+    """
+    from diff_mat_char.experiment_design import optimize
+    from diff_mat_char.geometry_design import constraints
+
+    beam, params, motion = _setting(5.0, dt=2.0e-2)
+    spline = PoseSpline(jnp.asarray(CONTROL), duration=2.0)
+    tets = np.asarray(beam.problem.mesh.tets)
+    at = lambda p, **costs: information_gradient.log_det_shape_gradient(  # noqa: E731
+        beam.with_rest_positions(motion.positions(p)), spline, **costs)
+    plain = at(params)
+    limits = optimize.RIG_LIMITS.wrench
+    usage = constraints.wrench_usage(plain.wrenches, limits).max()
+    stretch = constraints.max_principal_stretch(motion.positions(params), tets, plain.positions)
+    assert np.isclose(plain.objective, plain.log_det) and plain.wrench_cost == 0.0 and plain.state_cost == 0.0
+    # Targets at half the use the trajectory actually makes of each limit, so both are active.
+    costs = {
+        "wrench_cost": constraints.wrench_limit_cost(limits, target=0.5 * usage, weight=100.0),
+        "state_cost": constraints.stretch_cost(tets, target=1.0 + 0.5 * (stretch - 1.0), weight=100.0),
+    }
+    step = 1.0e-3
+    for name, cost in costs.items():
+        with_cost = at(params, **{name: cost})
+        value = with_cost.wrench_cost + with_cost.state_cost
+        assert value > 1e-3 and np.isclose(with_cost.objective, with_cost.log_det - value)
+        share = with_cost.rest_gradient - plain.rest_gradient
+        for seed in SEEDS[:2]:
+            direction, nodal = _unit_direction(motion, params, seed)
+            adjoint = float((share * nodal).sum())
+            ends = [at(_add(params, direction, sign * step), **{name: cost}) for sign in (1.0, -1.0)]
+            numeric = -((ends[0].wrench_cost + ends[0].state_cost)
+                        - (ends[1].wrench_cost + ends[1].state_cost)) / (2.0 * step)
+            print(f"{name}, seed {seed}: value {value:.4f}, adjoint {adjoint:+.6f}, finite difference {numeric:+.6f}")
+            assert abs(adjoint - numeric) < 1.0e-3 * abs(numeric), (name, seed)

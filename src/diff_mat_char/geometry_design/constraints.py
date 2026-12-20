@@ -144,44 +144,70 @@ def surface_samples(field: Field, config: sdf.SDFConfig, spacing: float = 2.0) -
     return np.asarray(x)[on_surface], normals[on_surface]
 
 
+#: A ray from the surface along the inward normal has met an *opposing* wall where the field's
+#: gradient points along the ray by at least this cosine. A ray that runs along an adjacent
+#: face (next to an edge of the bar, say) leaves the solid sideways, with the gradient across
+#: it: that is not a thin feature, and it is not counted.
+OPPOSING = 0.5
+
+
+def _along_ray(field: Field, probes, directions):
+    """Field values at ``probes`` and the cosine between the field's gradient there and the ray."""
+    values, gradients = jax.vmap(jax.value_and_grad(lambda p: field(p[None])[0]))(jnp.asarray(probes))
+    norms = jnp.maximum(jnp.linalg.norm(gradients, axis=1), 1e-12)
+    return np.asarray(values), np.asarray(jnp.sum(gradients * jnp.asarray(directions), axis=1) / norms)
+
+
 def minimum_feature(field: Field, config: sdf.SDFConfig, reach: float = 8.0, spacing: float = 2.0,
                     step: float = 0.25) -> float:
     """Smallest thickness of the solid, mm, measured from the surface along the inward normal.
 
-    From every surface sample, walk inwards until the field turns positive again: that distance is
-    the local thickness. Returns the smallest, or ``reach`` if nothing is thinner than that.
+    From every surface sample, walk inwards until the field turns positive through an opposing
+    wall (``OPPOSING``): that distance is the local thickness. Returns the smallest, or ``reach``
+    if nothing is thinner than that.
     """
     points, normals = surface_samples(field, config, spacing)
     depths = np.arange(step, reach + 1e-9, step)
     probes = points[:, None, :] + depths[None, :, None] * normals[:, None, :]
-    values = np.asarray(field(jnp.asarray(probes.reshape(-1, 3)))).reshape(len(points), len(depths))
-    outside = values >= 0.0
-    first = np.where(outside.any(axis=1), depths[np.argmax(outside, axis=1)], reach)
-    return float(first.min())
+    directions = np.broadcast_to(normals[:, None, :], probes.shape)
+    values, cosines = _along_ray(field, probes.reshape(-1, 3), directions.reshape(-1, 3))
+    shape = (len(points), len(depths))
+    outside = values.reshape(shape) >= 0.0
+    first = np.argmax(outside, axis=1)
+    rows = np.arange(len(points))
+    through_wall = outside.any(axis=1) & (cosines.reshape(shape)[rows, first] > OPPOSING)
+    return float(np.where(through_wall, depths[first], reach).min())
 
 
 def feature_probes(field: Field, config: sdf.SDFConfig, limits: Limits = LIMITS, spacing: float = 2.5,
                    step: float = 0.5) -> jnp.ndarray:
-    """Points up to the minimum feature size inside the surface, along its inward normals.
+    """Points up to the minimum feature size inside the surface along its inward normals, kept
+    where the ray is heading for an opposing wall (``OPPOSING``): past the middle of a wall, or
+    already through it. Those are where the field must stay negative.
 
     Not differentiable (it finds the surface numerically): compute it from concrete parameters,
-    outside any ``jax.grad``, and hand it to ``feature_penalty``.
+    outside any ``jax.grad``, and hand it to ``feature_penalty``. Always returns at least one
+    point (deep inside the mounting block) so the penalty is defined.
     """
     points, normals = surface_samples(field, config, spacing)
     depths = np.arange(step, limits.minimum_feature + 1e-9, step)
-    return jnp.asarray((points[:, None, :] + depths[None, :, None] * normals[:, None, :]).reshape(-1, 3))
+    probes = (points[:, None, :] + depths[None, :, None] * normals[:, None, :]).reshape(-1, 3)
+    directions = np.broadcast_to(normals[:, None, :], (len(points), len(depths), 3)).reshape(-1, 3)
+    _, cosines = _along_ray(field, probes, directions)
+    anchor = np.array([[0.0, 0.0, 0.5 * config.mount_zone]])
+    return jnp.asarray(np.concatenate([probes[cosines > OPPOSING], anchor]))
 
 
 def feature_penalty(field: Field, config: sdf.SDFConfig, limits: Limits = LIMITS, probes=None):
-    """Mean squared amount by which the field fails to stay negative at ``probes``: points within
-    the minimum feature size of the surface, along the inward normal (``feature_probes``).
+    """Summed squared amount by which the field fails to stay negative at ``probes``
+    (``feature_probes``), per hundred probes.
 
     A wall thinner than the feature size shows as a probe at or beyond its far surface. The
     probes are held fixed, so the gradient acts on the field there: it pushes the far wall away.
     ``probes=None`` finds them from ``field``, which only works outside a ``jax.grad``.
     """
     probes = feature_probes(field, config, limits) if probes is None else probes
-    return jnp.mean(jax.nn.relu(field(probes) + 0.25) ** 2)
+    return 0.01 * jnp.sum(jax.nn.relu(field(probes) + 0.25) ** 2)
 
 
 # ---- topology -----------------------------------------------------------------------------
@@ -295,3 +321,73 @@ def trajectory_stretch(specimen, spline, solver=None) -> float:
     targets = spline.targets(rest[specimen.moving_vertices], specimen.moving_center, float(problem.solver.dt))
     run = rollout.roll_out(specimen, targets, solver)
     return max_principal_stretch(rest, np.asarray(problem.mesh.tets), run.positions)
+
+
+# ---- the mechanical limits as costs, for ``information_gradient`` -------------------------
+
+def wrench_limit_cost(wrench_limits, target: float = 0.97, weight: float = 1.0):
+    """A JAX cost of the wrench trajectory ``(K, 6)``: ``weight`` times the summed squared amount
+    by which any component's use of its limit exceeds ``target``. Zero when all stay under it."""
+    limits = jnp.asarray(wrench_limits)
+
+    def cost(wrenches):
+        return weight * jnp.sum(jax.nn.relu(jnp.abs(wrenches) / limits - target) ** 2)
+    return cost
+
+
+def wrench_usage(wrenches, wrench_limits) -> np.ndarray:
+    """Largest use of each wrench limit over a trajectory, as a fraction of it, ``(6,)``."""
+    return np.abs(np.asarray(wrenches)).max(axis=0) / np.asarray(wrench_limits)
+
+
+def _largest_stretch(rest, now):
+    """Largest principal stretch of tets with rest corners ``rest`` and deformed ``now``, ``(N, 4, 3)``."""
+    rest_edges = jnp.swapaxes(rest[:, 1:] - rest[:, :1], 1, 2)
+    gradient = jnp.swapaxes(now[:, 1:] - now[:, :1], 1, 2) @ jnp.linalg.inv(rest_edges)
+    cauchy_green = jnp.swapaxes(gradient, 1, 2) @ gradient
+    return jnp.sqrt(jnp.linalg.eigvalsh(cauchy_green)[:, -1])
+
+
+def stretch_cost(tets, target: float = 1.4, weight: float = 1.0):
+    """A cost of the deformed states for ``log_det_shape_gradient``: ``weight`` times the summed
+    squared amount by which any tet's largest principal stretch exceeds ``target``, over all
+    steps. Returns ``(value, d / d positions (K, V, 3), d / d rest (V, 3))``.
+
+    Only the tets over the target enter the differentiated expression: at an undeformed tet the
+    principal stretches coincide and the largest one has no derivative.
+    """
+    tets = np.asarray(tets)
+
+    @jax.jit
+    def value_and_gradients(rest_corners, now_corners):
+        return jax.value_and_grad(
+            lambda r, n: weight * jnp.sum(jax.nn.relu(_largest_stretch(r, n) - target) ** 2), argnums=(0, 1))(
+                rest_corners, now_corners)
+
+    def cost(positions, rest):
+        positions, rest = np.asarray(positions), np.asarray(rest)
+        rest_corners = rest[tets]
+        inverse = np.linalg.inv(np.swapaxes(rest_corners[:, 1:] - rest_corners[:, :1], 1, 2))
+        d_positions, d_rest, total = np.zeros(positions.shape), np.zeros(rest.shape), 0.0
+        steps, which = [], []
+        for k, frame in enumerate(positions):
+            now = frame[tets]
+            gradient = np.swapaxes(now[:, 1:] - now[:, :1], 1, 2) @ inverse
+            over = np.nonzero(np.linalg.svd(gradient, compute_uv=False)[:, 0] > target)[0]
+            steps.append(np.full(over.size, k))
+            which.append(over)
+        steps, which = np.concatenate(steps), np.concatenate(which)
+        if which.size:
+            # Pad to a power of two so the compiled function is reused across calls. The padding
+            # is a tet shrunk unequally along the axes: under any target, and with distinct
+            # principal stretches, so it adds nothing and differentiates cleanly.
+            size = 1 << int(np.ceil(np.log2(which.size)))
+            pad = np.repeat(rest_corners[:1], size - which.size, axis=0)
+            rest_in = np.concatenate([rest_corners[which], pad])
+            now_in = np.concatenate([positions[steps[:, None], tets[which]], pad * np.array([0.5, 0.6, 0.7])])
+            value, (g_rest, g_now) = value_and_gradients(jnp.asarray(rest_in), jnp.asarray(now_in))
+            total = float(value)
+            np.add.at(d_rest, tets[which], np.asarray(g_rest)[:which.size])
+            np.add.at(d_positions, (steps[:, None], tets[which]), np.asarray(g_now)[:which.size])
+        return total, d_positions, d_rest
+    return cost

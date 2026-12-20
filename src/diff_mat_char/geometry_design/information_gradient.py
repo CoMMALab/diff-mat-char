@@ -17,6 +17,11 @@ two material parameters and reverse over everything else:
 
 The result is ``d log det / d nodal rest coordinates``; ``MeshMotion.vjp`` takes it to the neural
 field's weights. Nothing here knows how the mesh was made.
+
+The same reverse pass carries two optional costs, subtracted from ``log det``, so that the
+mechanical limits can sit in the objective: ``wrench_cost``, a JAX scalar of the wrench
+trajectory (the rig's force and torque limits), and ``state_cost``, a scalar of the deformed
+positions and the rest positions (the stretch limit) that returns its own gradients.
 """
 
 from __future__ import annotations
@@ -24,6 +29,7 @@ from __future__ import annotations
 import time
 from typing import NamedTuple
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 
@@ -44,6 +50,12 @@ class ShapeGradient(NamedTuple):
     rest_gradient: np.ndarray
     forward_seconds: float
     reverse_seconds: float
+    #: ``log det - wrench cost - state cost``: what ``rest_gradient`` is the gradient of.
+    objective: float = float("nan")
+    wrench_cost: float = 0.0
+    state_cost: float = 0.0
+    #: Deformed positions at the end of every step, ``(K, V, 3)``.
+    positions: np.ndarray | None = None
 
 
 def _linearize(solver, problem, state, result):
@@ -53,8 +65,13 @@ def _linearize(solver, problem, state, result):
 
 
 def log_det_shape_gradient(specimen: Specimen, spline: PoseSpline, *, noise: SensorNoise = MINI40_SI_40_2,
-                           solver=None) -> ShapeGradient:
-    """``log det`` of the information about ``(mu, lam)`` and its gradient in the nodal rest coordinates."""
+                           solver=None, wrench_cost=None, state_cost=None) -> ShapeGradient:
+    """``log det`` of the information about ``(mu, lam)`` and its gradient in the nodal rest coordinates.
+
+    ``wrench_cost(wrenches (K, 6)) -> scalar`` (JAX) and ``state_cost(positions (K, V, 3), rest
+    (V, 3)) -> (value, d value / d positions, d value / d rest)`` (NumPy) are subtracted from
+    ``log det``; ``rest_gradient`` is then the gradient of ``objective``.
+    """
     material = specimen.problem.material
     one = jnp.ones_like(material.mu)
     seeds = ({"d_mu": one}, {"d_lam": one})
@@ -94,15 +111,31 @@ def log_det_shape_gradient(specimen: Specimen, spline: PoseSpline, *, noise: Sen
     reaction_bars = [observations.to_sensor_frame_transpose(specimen, jacobian_bar[:, :, j], positions,
                                                             measurement.poses) for j in range(count)]
 
-    # ---- reverse over the steps
+    # ---- the optional costs: cotangents of the wrenches (so of the reactions) and of the states
     zero = np.zeros(specimen.rest_positions.shape)
+    rest_gradient = zero.copy()
+    wrench_value, own_reaction_bars = 0.0, None
+    if wrench_cost is not None:
+        value, wrench_bar = jax.value_and_grad(wrench_cost)(jnp.asarray(measurement.wrenches))
+        wrench_value = float(value)
+        own_reaction_bars = -observations.to_sensor_frame_transpose(
+            specimen, np.asarray(wrench_bar), positions, measurement.poses)
+    state_value, state_bars = 0.0, None
+    if state_cost is not None:
+        state_value, d_positions, d_rest = state_cost(positions, specimen.rest_positions)
+        state_value, state_bars = float(state_value), -np.asarray(d_positions)
+        rest_gradient -= np.asarray(d_rest)
+
+    # ---- reverse over the steps
     position_bar, velocity_bar = zero, zero
     tangent_bars = [(zero, zero) for _ in range(count)]
-    rest_gradient = zero.copy()
     for k in range(len(steps) - 1, -1, -1):
         solver_, problem, state, result, directions = steps[k]
+        if state_bars is not None:
+            position_bar = position_bar + state_bars[k]
         pulled = _linearize(solver_, problem, state, result).pull(
             directions, position_bar=position_bar, velocity_bar=velocity_bar,
+            reaction_bar=None if own_reaction_bars is None else own_reaction_bars[k],
             direction_bars=[tangent.TangentCotangent(position=tangent_bars[j][0], velocity=tangent_bars[j][1],
                                                      reaction=reaction_bars[j][k]) for j in range(count)])
         rest_gradient += np.asarray(pulled.rest_positions)
@@ -112,11 +145,13 @@ def log_det_shape_gradient(specimen: Specimen, spline: PoseSpline, *, noise: Sen
     # tangents start at zero and depend on nothing).
     rest_gradient += np.asarray(position_bar)
     return ShapeGradient(log_det, info, measurement.wrenches, jacobian, rest_gradient,
-                         forward_seconds, time.perf_counter() - started)
+                         forward_seconds, time.perf_counter() - started,
+                         objective=log_det - wrench_value - state_value, wrench_cost=wrench_value,
+                         state_cost=state_value, positions=positions)
 
 
 def log_det_field_gradient(motion, params, specimen: Specimen, spline: PoseSpline, *,
-                           noise: SensorNoise = MINI40_SI_40_2, solver=None):
+                           noise: SensorNoise = MINI40_SI_40_2, solver=None, wrench_cost=None, state_cost=None):
     """``(ShapeGradient, gradient with respect to the field's weights)`` at ``params``.
 
     ``motion`` is the ``MeshMotion`` of ``specimen``'s mesh; the specimen is rebuilt on the nodes
@@ -124,5 +159,6 @@ def log_det_field_gradient(motion, params, specimen: Specimen, spline: PoseSplin
     through the mesh motion to the weights.
     """
     moved = specimen.with_rest_positions(motion.positions(params))
-    gradient = log_det_shape_gradient(moved, spline, noise=noise, solver=solver)
+    gradient = log_det_shape_gradient(moved, spline, noise=noise, solver=solver, wrench_cost=wrench_cost,
+                                      state_cost=state_cost)
     return gradient, motion.vjp(params, gradient.rest_gradient)

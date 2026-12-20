@@ -21,6 +21,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 
@@ -126,7 +127,55 @@ class GeometrySpecimen:
         return np.asarray(self.specimen.problem.mesh.tets)
 
 
-def specimen_from_mesh(config: sdf.SDFConfig, params, points, tets, *, tolerance: float,
+def snap_to_edges(config: sdf.SDFConfig, params, points, tets, nodes, reach: float) -> int:
+    """Put boundary ``nodes`` that lie within ``reach`` mm of one of the specimen's four long
+    sharp edges onto that edge, in place in ``points``. Returns how many were moved.
+
+    The bar's distance field is kinked on the planes that bisect its long edges, so inside the
+    original bar the specimen's surface has a sharp edge wherever it crosses such a plane. A
+    mesher leaves nodes near these edges but not on them, sometimes microns away. Such a node
+    cannot follow the field (``mesh_motion``): it slides along the normal of its own face, and
+    once the neighbouring face has moved inwards past it that line no longer meets the surface.
+    On the edge itself a node is safe, because there it slides within the bisecting plane.
+
+    A move that would shrink any tetrahedron to under a fifth of its volume is not made.
+    """
+    nodes = np.asarray(nodes)
+    start = points[nodes]
+    offset = start[:, :2] - config.center[:2]
+    sign = np.where(offset >= 0.0, 1.0, -1.0)
+    q = np.abs(offset) - config.half_extents[:2]
+    near = (np.abs(q[:, 0] - q[:, 1]) < reach) & (np.abs(q[:, 0] - q[:, 1]) > 0.0) & (q.max(axis=1) < 1.0e-6)
+    if not near.any():
+        return 0
+    rows = np.flatnonzero(near)
+    moved = start[rows].copy()
+    middle = 0.5 * (q[rows, 0] + q[rows, 1])
+    moved[:, :2] = config.center[:2] + sign[rows] * (config.half_extents[:2] + middle[:, None])
+    across = np.zeros_like(moved)
+    across[:, 0], across[:, 1] = sign[rows, 0] / np.sqrt(2.0), -sign[rows, 1] / np.sqrt(2.0)
+    value_and_gradient = jax.jit(jax.vmap(jax.value_and_grad(lambda x: sdf.phi(config, params, x))))
+    for _ in range(20):  # slide within the bisecting plane onto the surface
+        value, gradient = (np.asarray(a) for a in value_and_gradient(jnp.asarray(moved)))
+        in_plane = gradient - np.sum(gradient * across, axis=1, keepdims=True) * across
+        in_plane /= np.linalg.norm(in_plane, axis=1, keepdims=True)
+        moved -= (value / np.sum(gradient * in_plane, axis=1))[:, None] * in_plane
+    landed = np.abs(np.asarray(sdf.phi(config, params, jnp.asarray(moved)))) < 1.0e-9
+    rows, moved = rows[landed], moved[landed]
+    before = tet_volumes(points, tets)
+    for _ in range(10):
+        trial = points.copy()
+        trial[nodes[rows]] = moved
+        squashed = tet_volumes(trial, tets) < 0.2 * before
+        if not squashed.any():
+            points[:] = trial
+            return int(rows.size)
+        keep = ~np.isin(nodes[rows], np.unique(tets[squashed]))
+        rows, moved = rows[keep], moved[keep]
+    return 0
+
+
+def specimen_from_mesh(config: sdf.SDFConfig, params, points, tets, *, tolerance: float, edge_reach: float = 0.0,
                        youngs_modulus: float = specimen_module.YOUNGS_MODULUS,
                        poisson_ratio: float = specimen_module.POISSON_RATIO,
                        **specimen_options) -> GeometrySpecimen:
@@ -134,7 +183,8 @@ def specimen_from_mesh(config: sdf.SDFConfig, params, points, tets, *, tolerance
 
     Puts every boundary node on the field's zero level set and the nodes of the two mounting
     faces on their planes, labels those faces, and assembles the problem. ``tolerance`` (mm) is
-    how far from a mounting plane the mesher may have left that face's nodes.
+    how far from a mounting plane the mesher may have left that face's nodes. Free boundary
+    nodes within ``edge_reach`` mm of a long sharp edge are put on it (``snap_to_edges``).
     ``specimen_options`` go to ``experiment_design.specimen.assemble_specimen`` (``dt``,
     ``gravity``, ``density``).
     """
@@ -159,6 +209,8 @@ def specimen_from_mesh(config: sdf.SDFConfig, params, points, tets, *, tolerance
     points[boundary] = on_surface
     if tet_volumes(points, tets).min() <= 0.0:
         raise RuntimeError("putting the boundary on the level set inverted a tetrahedron")
+    if edge_reach > 0.0:
+        snap_to_edges(config, params, points, tets, boundary[~(base | moving)], edge_reach)
     if not base.any() or not moving.any():
         raise RuntimeError("a mounting face has no nodes: the mesh does not reach z = 0 or z = length")
 
@@ -167,6 +219,11 @@ def specimen_from_mesh(config: sdf.SDFConfig, params, points, tets, *, tolerance
     # The fixture's pivot is the centre of the driven face of the bar, wherever its nodes fall.
     specimen = dataclasses.replace(specimen, moving_center=np.array([0.0, 0.0, config.length]))
     return GeometrySpecimen(specimen, boundary, surface, moved)
+
+
+#: How close to a sharp edge a boundary node is put onto it, as a fraction of the tet size. A
+#: mesh must be remade before its boundary has travelled this far (``optimize_geometry``).
+EDGE_REACH = 0.25
 
 
 def build_specimen(config: sdf.SDFConfig, params, *, edge_length: float = 5.0, grid_spacing: float = 2.5,
@@ -179,4 +236,5 @@ def build_specimen(config: sdf.SDFConfig, params, *, edge_length: float = 5.0, g
     vertices, triangles = extraction.dual_contour(config, params, spacing=grid_spacing)
     points, tets = tetrahedralize(vertices, triangles, edge_length, epsilon=epsilon, keep=keep)
     diagonal = float(np.linalg.norm(np.ptp(vertices, axis=0)))
+    options.setdefault("edge_reach", EDGE_REACH * edge_length)
     return specimen_from_mesh(config, params, points, tets, tolerance=4.0 * epsilon * diagonal, **options)

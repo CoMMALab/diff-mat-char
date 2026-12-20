@@ -182,3 +182,56 @@ def test_a_mesh_whose_boundary_is_off_the_level_set_is_refused(at_the_bar):
     shifted = points + np.array([0.01, 0.0, 0.0])
     with pytest.raises(ValueError, match="not on the field's level set"):
         mesh_motion.MeshMotion(CONFIG, BAR, shifted, tets, boundary)
+
+
+# ---- nodes next to a sharp edge (found in step 7) ------------------------------------------
+
+needs_ftetwild = pytest.mark.skipif(not tetmesh.FTETWILD.exists(), reason="needs the fTetWild binary")
+
+
+def _near_an_edge(points, reach):
+    """Which points are within ``reach`` of a long sharp edge without being on it."""
+    q = np.abs(points[:, :2]) - CONFIG.half_extents[:2]
+    gap = np.abs(q[:, 0] - q[:, 1])
+    return (gap > 1e-7) & (gap < reach) & (q.max(axis=1) < 1e-6)
+
+
+def _shrunk(amount):
+    """The bar's field raised by ``amount`` mm in the free zone: every free face ``amount`` further in."""
+    return BAR[:-1] + [(BAR[-1][0], BAR[-1][1] + amount)]
+
+
+@needs_ftetwild
+@pytest.mark.parametrize("params", [BAR, _shrunk(1.0)], ids=["bar", "shrunk 1 mm"])
+def test_built_meshes_have_no_free_boundary_node_stranded_next_to_a_sharp_edge(params):
+    edge_length = 5.0
+    reach = tetmesh.EDGE_REACH * edge_length
+    stranded = {}
+    for name, edge_reach in (("as meshed", 0.0), ("snapped", reach)):
+        count = 0
+        for _ in range(3):  # the mesher is not reproducible: several meshes
+            built = tetmesh.build_specimen(CONFIG, params, edge_length=edge_length, edge_reach=edge_reach)
+            free = np.setdiff1d(built.boundary_vertices,
+                                np.concatenate([built.specimen.base_vertices, built.specimen.moving_vertices]))
+            count += int(_near_an_edge(built.points[free], reach).sum())
+            on_field = np.abs(np.asarray(sdf.phi(CONFIG, params, jnp.asarray(built.points[built.boundary_vertices]))))
+            assert on_field.max() < 1e-8
+            assert tetmesh.tet_volumes(built.points, built.tets).min() > 0.0
+        stranded[name] = count
+    assert stranded["as meshed"] > 0  # the mesher does leave such nodes: the snap has work to do
+    assert stranded["snapped"] == 0
+
+
+@needs_ftetwild
+def test_a_built_mesh_follows_its_faces_inwards_up_to_the_remesh_distance():
+    """What failed before the snap: a node a few microns from an edge slides along its own
+    face's normal, and once the neighbouring face has moved in past it there is no surface on
+    that line. Every face moves in here, by 80% of the distance at which a mesh is remade."""
+    edge_length = 5.0
+    travel = 0.8 * tetmesh.EDGE_REACH * edge_length
+    for _ in range(4):
+        built = tetmesh.build_specimen(CONFIG, BAR, edge_length=edge_length)
+        motion = mesh_motion.MeshMotion(CONFIG, BAR, built.points, built.tets, built.boundary_vertices)
+        for amount in (1e-4, 1e-2, 0.3, travel):
+            moved = motion.positions(_shrunk(amount))  # raises if a node cannot follow
+            assert motion.travel(moved) <= np.sqrt(2.0) * amount + 1e-9  # edges travel root two further

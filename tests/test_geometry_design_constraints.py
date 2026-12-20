@@ -193,3 +193,16 @@ def test_mechanical_violations_are_detected():
     assert evaluation.simulated and not evaluation.feasible
     assert evaluation.usage[2] > 1.0  # axial force
     assert constraints.trajectory_stretch(beam, problem.spline(control)) > constraints.LIMITS.max_stretch
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2])
+def test_a_gently_rippled_bar_has_no_thin_feature(seed):
+    """Rays that start next to an edge run along the adjacent face and can leave through it
+    sideways when that face is not perfectly flat. That is not a thin wall and must not count."""
+    weight, bias = BAR[-1]
+    params = BAR[:-1] + [(0.03 * jax.random.normal(jax.random.PRNGKey(seed), weight.shape), bias)]
+    field = constraints.field_of(CONFIG, params)
+    points, _ = constraints.surface_samples(field, CONFIG)
+    assert 0.05 < float(jnp.abs(BAR_FIELD(jnp.asarray(points))).max()) < 1.0  # rippled, by under 1 mm
+    assert constraints.minimum_feature(field, CONFIG) >= 8.0
+    assert float(constraints.feature_penalty(field, CONFIG)) == 0.0
