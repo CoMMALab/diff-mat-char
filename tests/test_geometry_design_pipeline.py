@@ -161,3 +161,32 @@ def test_a_perturbed_field_simulates_all_three_trajectories():
         scored = problem.evaluate(control)
         assert scored.simulated and np.isfinite(scored.log_det), name
         assert np.all(np.linalg.eigvalsh(scored.information) > 0.0), name
+
+
+@needs_ftetwild
+def test_a_mesh_that_cannot_be_put_on_the_field_is_made_again(monkeypatch):
+    """The mesher is not reproducible, and a sliver at the boundary now and then inverts when its
+    nodes are put on the level set. ``build_specimen`` asks for another mesh, a limited number of
+    times, and passes the error on if none works."""
+    real = tetmesh.specimen_from_mesh
+    calls = []
+
+    def fails_first(*args, **kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            raise tetmesh.MeshProjectionError("putting the boundary on the level set inverted a tetrahedron")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(tetmesh, "specimen_from_mesh", fails_first)
+    built = tetmesh.build_specimen(CONFIG, BAR, edge_length=5.0)
+    assert len(calls) == 2 and tetmesh.tet_volumes(built.points, built.tets).min() > 0.0
+
+    def always_fails(*args, **kwargs):
+        calls.append(1)
+        raise tetmesh.MeshProjectionError("inverted")
+
+    calls.clear()
+    monkeypatch.setattr(tetmesh, "specimen_from_mesh", always_fails)
+    with pytest.raises(tetmesh.MeshProjectionError):
+        tetmesh.build_specimen(CONFIG, BAR, edge_length=5.0)
+    assert len(calls) == tetmesh.MESH_ATTEMPTS

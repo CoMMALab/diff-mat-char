@@ -216,7 +216,7 @@ def specimen_from_mesh(config: sdf.SDFConfig, params, points, tets, *, tolerance
     moved = float(np.linalg.norm(on_surface - original, axis=1).max())
     points[boundary] = on_surface
     if tet_volumes(points, tets).min() <= 0.0:
-        raise RuntimeError("putting the boundary on the level set inverted a tetrahedron")
+        raise MeshProjectionError("putting the boundary on the level set inverted a tetrahedron")
     if edge_reach > 0.0:
         snap_to_edges(config, params, points, tets, boundary[~(base | moving)], edge_reach)
     if not base.any() or not moving.any():
@@ -227,6 +227,14 @@ def specimen_from_mesh(config: sdf.SDFConfig, params, points, tets, *, tolerance
     # The fixture's pivot is the centre of the driven face of the bar, wherever its nodes fall.
     specimen = dataclasses.replace(specimen, moving_center=np.array([0.0, 0.0, config.length]))
     return GeometrySpecimen(specimen, boundary, surface, moved)
+
+
+#: How many meshes ``build_specimen`` asks the mesher for before giving up on a shape.
+MESH_ATTEMPTS = 3
+
+
+class MeshProjectionError(RuntimeError):
+    """A mesh whose boundary could not be put on the field's level set without inverting a tet."""
 
 
 #: How close to a sharp edge a boundary node is put onto it, as a fraction of the tet size. A
@@ -242,7 +250,15 @@ def build_specimen(config: sdf.SDFConfig, params, *, edge_length: float = 5.0, g
     ``options`` go to ``specimen_from_mesh``.
     """
     vertices, triangles = extraction.dual_contour(config, params, spacing=grid_spacing)
-    points, tets = tetrahedralize(vertices, triangles, edge_length, epsilon=epsilon, keep=keep)
     diagonal = float(np.linalg.norm(np.ptp(vertices, axis=0)))
     options.setdefault("edge_reach", EDGE_REACH * edge_length)
-    return specimen_from_mesh(config, params, points, tets, tolerance=4.0 * epsilon * diagonal, **options)
+    # The mesher is not reproducible, and now and then it leaves a sliver at the boundary that
+    # inverts when its nodes are put on the level set (seen once in about sixty meshes at
+    # 2.5 mm). Another run gives another mesh, so try again before giving up.
+    for attempt in range(MESH_ATTEMPTS):
+        points, tets = tetrahedralize(vertices, triangles, edge_length, epsilon=epsilon, keep=keep)
+        try:
+            return specimen_from_mesh(config, params, points, tets, tolerance=4.0 * epsilon * diagonal, **options)
+        except MeshProjectionError:
+            if attempt == MESH_ATTEMPTS - 1:
+                raise
