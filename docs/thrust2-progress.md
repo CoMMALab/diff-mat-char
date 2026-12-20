@@ -15,7 +15,8 @@ record, whose "must know" notes still apply: `docs/thrust1-progress.md`. This re
 | 4 | Reference-geometry derivative of the wrench, in diff-vbd | **done** (`bd6b334`, diff-vbd `8d70ea9`) |
 | 5 | Gradient of the information objective (mixed adjoint) | **done** (`0a73f70`, diff-vbd `d7710a9`) |
 | 6 | Constraints | **done** (`9885eb3`) |
-| 7 | Geometry optimization under a fixed trajectory | next |
+| 7a | Geometry optimization: the limits in the gradient, meshes that can follow | **done** (`63eff59`, diff-vbd `18b1693`) |
+| 7b | Geometry optimization: an optimizer that works, the run, the check | next |
 | 8 | Joint co-design | |
 | 9 | Demo | |
 
@@ -132,6 +133,39 @@ record, whose "must know" notes still apply: `docs/thrust1-progress.md`. This re
 - The connectivity check is a hard check only (voxels at 1 mm, face-connected). Nothing
   differentiable stops the optimizer from pinching the body off; the feature penalty is what
   keeps walls from thinning towards that.
+
+- **Step 7 was split (7a done, 7b next).** What 7b starts from:
+  - `src/diff_mat_char/geometry_design/optimize_geometry.py` exists in the working tree,
+    **uncommitted and untested**. It runs end to end (`python -m
+    diff_mat_char.geometry_design.optimize_geometry --updates N --edge-length 5`): `Options`,
+    `assess` (fresh mesh, every hard limit), `optimize_geometry`, `save_result`. Its plumbing
+    is sound; **its step rule (Adam on the weights) is not and must be replaced.** Measured on
+    the 5 mm mesh: the wrench cost's large early gradients drove the bar from 99.9% to 87%
+    volume in 25 updates, momentum carrying it on long after the cost had reached zero, and log
+    det fell from 31.90 to 31.12 before turning. Forty updates bought nothing.
+  - Plan for the step rule (not yet tried): (1) precondition in shape space, not weight space:
+    `d theta = (J^T J + lambda I)^-1 (J^T c - g_penalty)` with `J = d boundary positions / d
+    theta` (dense, about 9000 x 2273 at 2.5 mm) and `c` the gradient on the boundary nodes
+    (`cotangent[boundary] + extend_transpose(cotangent[interior])`); (2) scale the step to a
+    measured boundary travel; (3) accept a step only if the merit rose on the same mesh,
+    else halve the travel; re-evaluate the reference after each remesh. Return the last
+    accepted feasible shape.
+  - `log_det_shape_gradient(..., wrench_cost=, state_cost=)` gives the gradient of `objective
+    = log det - costs`. `constraints.wrench_limit_cost(limits, target, weight)` and
+    `constraints.stretch_cost(tets, target, weight)` build the two costs; the stretch cost is
+    tied to a mesh's `tets`, so rebuild it after a remesh.
+  - **The bar's wrench use under the optimized trajectory depends on the mesh**: 0.95 to 0.98
+    on five fresh 5 mm fTetWild meshes (log det 31.37 to 31.90), against 1.000 on Thrust 1's
+    gmsh mesh. A wrench target below about 0.98 is active from the first update at 5 mm.
+  - **Travel rules changed.** `tetmesh.build_specimen` now puts free boundary nodes within
+    `EDGE_REACH = 0.25` of a mesh size of a long sharp edge onto it. A mesh must be remade
+    before its boundary has travelled that far: per update at most an eighth of a mesh size,
+    remesh at a quarter. (Earlier notes say a quarter and a half: superseded.)
+  - Print unbuffered (`PYTHONUNBUFFERED=1`) when running in the background, or nothing shows.
+  - diff-vbd's whole suite takes 20 minutes and this repo's 20: run them in the background,
+    one after the other, never beside `newton_mk_gpu_check.sh`. To exclude the known failure:
+    `--deselect external/diff-vbd/tests/test_static.py::SolveStaticTests::test_material_object_and_lame_floats_are_the_same_default_material`
+    (path as pytest prints it when run from this repo's root).
 
 ## Step 1: neural geometry (done)
 
@@ -366,3 +400,45 @@ record, whose "must know" notes still apply: `docs/thrust1-progress.md`. This re
   separate, explicit step (`feature_probes`).
 - Tests: `tests/test_geometry_design_constraints.py` (17 pass, 2 min; two need the GPU).
   Whole suite for both thrusts: 102 passed (17.5 min).
+
+## Step 7a: the limits in the gradient, and meshes that can follow the field (done)
+
+Step 7 as written needs the wrench and stretch limits to steer the optimizer: the bar under
+the optimized trajectory already sits on the wrench limit, and log det rises fastest by
+making the specimen stiffer. Three things had to exist first. Commits `63eff59`, diff-vbd
+`18b1693`.
+
+- **diff-vbd: `pull(..., reaction_bar=)`**, a cotangent of the step's own constraint
+  reaction. The pull test now includes a random functional of the reaction: against finite
+  differences 5e-10 to 2e-9 (previous state, rest positions), tangent inputs 7e-12 to 8e-9,
+  plain adjoint against `gradient.py` 3e-16. `newton_mk_gpu_check.sh` 64 passed; full suite
+  436 passed, 1 xfailed, 1 failed (the known `test_static` bit-identity test).
+- **`log_det_shape_gradient(..., wrench_cost=, state_cost=)`** differentiates `log det -
+  costs` in one reverse pass. Check against finite differences along field directions, 100
+  steps, 5 mm, each cost made active by setting its target at half the use the trajectory
+  makes of it:
+
+  | Cost | Value | Adjoint | Finite difference |
+  |---|---|---|---|
+  | wrench, seed 7 | 278.3 | +28.527315 | +28.526623 |
+  | wrench, seed 8 | 278.3 | -142.091109 | -142.091134 |
+  | stretch, seed 7 | 285.5 | -4.662305 | -4.662395 |
+  | stretch, seed 8 | 285.5 | -4.272069 | -4.272092 |
+
+- **Nodes next to a sharp edge (a bug in step 3's map that only an optimizer run showed).**
+  fTetWild leaves free boundary nodes 0.001 to 0.02 mm from a long edge. Such a node slides
+  along its own face's normal; once the neighbouring face has moved in past it, that line
+  no longer meets the surface and the root-finder returns a point on the far side of the
+  bar. Without a fix 10 of 24 inward moves were refused over 6 meshes, and the optimizer
+  could not take a step. Fix: `tetmesh.snap_to_edges` puts such nodes on the edge at build
+  time (where the existing crease rule keeps them in the bisecting plane); a snap that would
+  shrink a tet under a fifth of its volume is not made. After it: no stranded node on 3 + 3
+  meshes (bar and a bar shrunk by 1 mm), and 4 meshes follow every face inwards by 1 mm.
+- **Minimum-feature measure (a bug in step 6's check, same cause).** A ray started next to an
+  edge runs along the neighbouring face and can leave through it sideways when that face is
+  not exactly flat; that was read as a 0.25 mm wall on a bar rippled by 0.3 mm. Now only
+  exits through an opposing wall count (field gradient within 60 degrees of the ray). The
+  3 mm waist and the 3 and 5 mm walls still measure as before.
+- Tests: this repo 106 passed in the full run, plus 3 new mesh-motion tests run on their own
+  (109 in all); `test_geometry_design_constraints.py` now 20, `_information_gradient.py` 6,
+  `_mesh_motion.py` 23.
