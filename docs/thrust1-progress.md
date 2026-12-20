@@ -11,8 +11,8 @@ iteration. Maths: `thrust1.md` (repo root, untracked). Solver: `external/diff-vb
 | 1 | Assets and mesh | **done** (`d0b98aa`, diff-vbd `4d76b32`) |
 | 2 | Legacy comparison (Schumacher strip vs hex baselines) | **done** (`9d1ee83`) |
 | 3 | Six-DoF boundary motion (`trajectory.py`) | **done** (`9fdc0e4`) |
-| 4 | Six-axis wrench (`observations.py`) | next |
-| 5 | Sensitivities by finite differences | |
+| 4 | Six-axis wrench (`observations.py`) | **done** (`3b71637`) |
+| 5 | Sensitivities by finite differences | next |
 | 6 | Fisher information and recovery | |
 | 7 | `tangent_step` in diff-vbd | |
 | 8 | Trajectory optimization | |
@@ -45,6 +45,14 @@ None blocking.
   **For step 7:** `gradient.step_is_trusted` uses the same start residual, so it will refuse
   these steps. `tangent_step` needs a trust test that works for prescribed-motion steps
   (for example against the residual at the first iterate, `report.guess_residual`).
+- **Shared GPU.** The user runs other jobs on the card (seen: `drop_gpu.py`). JAX's default
+  preallocation then fails with an out-of-memory inside a kernel. `tests/conftest.py` sets
+  `XLA_PYTHON_CLIENT_PREALLOCATE=false`; for scripts, prefix the command with it.
+- **Torque units.** Wrenches are `(Fx, Fy, Fz, Tx, Ty, Tz)` in N and N*mm (the unit system's
+  own). The limits and sensor specs are quoted in N*m: 1 N*m = 1000 N*mm.
+- **Fixture not modelled.** Only the specimen's wrench is computed. A real sensor also
+  carries the fixture plate, whose weight and inertia vary with pose; measured data needs
+  that compensated. This matters for hardware, not for the simulated demonstration.
 - Tests marked `cuda` are skipped automatically without a GPU (`tests/conftest.py`).
 - One diff-vbd test fails on this GPU and is not ours:
   `test_static.py::test_material_object_and_lame_floats_are_the_same_default_material`
@@ -129,3 +137,28 @@ None blocking.
   to 1e-12 at every step, their velocity is `(b_k - b_{k-1}) / h` to 1e-10, the base does not
   move, and every step converged.
 - Tests: `tests/test_experiment_design_trajectory.py` (4 pass; one needs the GPU).
+
+## Step 4: six-axis wrench (done)
+
+- `experiment_design/observations.py`:
+  - `body_reactions(specimen, run)`: per-step constraint reactions on the body from
+    `reaction_forces(..., inertial_target=x_{k-1} + h v_{k-1} + h^2 g)`;
+  - `sensor_wrenches(specimen, run, poses)`: the wrench the specimen exerts on the moving
+    fixture (negative of the reactions there), about `moving_center + translation_k`,
+    rotated into the fixture's frame;
+  - `measure(specimen, spline)`: rollout plus wrenches in one call, returning
+    `Measurement(times, poses, wrenches, run)`. Steps 5 and 6 should use this;
+  - `SensorNoise(sigma)` with `.covariance`, `.precision`, `.sample`; `MINI40_SI_40_2` is the
+    placeholder (0.01, 0.01, 0.02 N; 0.25 N*mm per torque axis).
+- Check, momentum balance: 5 mm beam, dt = 2 ms, a 0.12 s six-DoF motion under gravity
+  (60 steps, all converged). The elastic forces are internal, so the reactions at the two
+  ends must equal `sum m (a - g)` and their moments `sum x cross m (a - g)`, with `a` the
+  discrete acceleration. Measured: force balance error 1.7e-8 N on 0.39 N, moment balance
+  error 3.7e-7 on 4.8 N*mm; reactions at free vertices at most 9e-9 N. Inertia is visible
+  in this run (momentum rate up to 0.091 N against a weight of 0.336 N).
+- Check, sensor frame: rotating the sensor-frame wrench back gives the world wrench to
+  1e-12.
+- Check, statics: at rest under gravity the two ends carry exactly the weight (0.3359 N),
+  about half each, pushing down on the fixture; a held 4 mm stretch pulls the fixture
+  towards the base (Fz < -20 N).
+- Tests: `tests/test_experiment_design_observations.py` (5 pass; three need the GPU).
