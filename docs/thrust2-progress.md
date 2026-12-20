@@ -17,8 +17,8 @@ record, whose "must know" notes still apply: `docs/thrust1-progress.md`. This re
 | 6 | Constraints | **done** (`9885eb3`) |
 | 7a | Geometry optimization: the limits in the gradient, meshes that can follow | **done** (`63eff59`, diff-vbd `18b1693`) |
 | 7b | Geometry optimization: an optimizer that works, the run, the check | **done** (`6efbcc0`) |
-| 8 | Joint co-design | next |
-| 9 | Demo | |
+| 8 | Joint co-design | **done** (`1724685`) |
+| 9 | Demo | next |
 
 ## Assumptions (the user has not confirmed these numbers)
 
@@ -178,6 +178,28 @@ record, whose "must know" notes still apply: `docs/thrust1-progress.md`. This re
     `--deselect external/diff-vbd/tests/test_static.py::SolveStaticTests::test_material_object_and_lame_floats_are_the_same_default_material`
     (path as pytest prints it when run from this repo's root).
 
+- **Step 8 is done. What step 9 (the demo) builds on:**
+  - Saved designs in `assets/designs/`: `beam_d_optimal.json` (Thrust 1: manual and
+    optimized trajectories), `bar_trajectory_d_optimal.json` (the bar's best trajectory at
+    2.5 mm), `geometry_d_optimal.npz/.json` (step 7 shape; pair it with Thrust 1's optimized
+    trajectory), `joint_d_optimal.npz/.json` (`codesign.load_design`: shape and trajectory).
+    The comparison tables are inside `joint_d_optimal.json` (`comparison`) and
+    `geometry_d_optimal.json`.
+  - The step list names four rows for the demo (bar + manual, bar + optimized, optimized
+    geometry + that trajectory, joint). **Add a fifth: the bar under its own best trajectory**
+    (`bar_trajectory_d_optimal.json`). Without it the joint design's 1.9 over "bar +
+    Thrust 1's optimized trajectory" looks like a geometry effect; 1.65 of it is the
+    trajectory having been tuned on the 5 mm mesh.
+  - `codesign.compare_designs(designs, options, edge_length=, repeats=)` does the fresh-mesh
+    evaluation of any `{name: Design}`. `optimize_geometry.assess` gives one mesh's figures
+    (log det, information, usage, stretch, violations). For Monte Carlo recovery use Thrust
+    1's `estimate` on `tetmesh.build_specimen(...).specimen`: one mesh per design, the same
+    mesh for prediction and recovery.
+  - Cost at 2.5 mm: an assessment 30 to 60 s; at 1.6 mm about 3 minutes. Thrust 1's demo
+    did 200 Monte Carlo samples on the 5 mm mesh; at 2.5 mm check the cost per sample first.
+  - Blender renders: `experiment_design/animate.py` exports via diff-vbd and renders with
+    the renderer under `~/nedo-runs/viz` (read-only). It takes a `Specimen`, so the shapes
+    go through `tetmesh.build_specimen`.
 - **Step 7 is done. What step 8 builds on:**
   - The geometry-only design: `assets/designs/geometry_d_optimal.npz` (`sdf.load`), its run
     history and its comparison with the bar in `geometry_d_optimal.json`.
@@ -587,3 +609,53 @@ Commit `6efbcc0`. `src/diff_mat_char/geometry_design/optimize_geometry.py`, test
   the plain bar, and failed one run in three.)
 - Tests: 117 passed (22 min). `test_geometry_design_optimize.py` 5, `_mesh_motion.py` 25,
   `_constraints.py` 21.
+
+## Step 8: joint co-design (done)
+
+Commit `1724685`. `src/diff_mat_char/geometry_design/codesign.py`, tests in
+`tests/test_geometry_design_codesign.py`.
+
+- **Trajectory phase on a shape.** `ShapeDesignProblem` is Thrust 1's trajectory problem on
+  a specimen built from a field, with a ninth constraint, the stretch over the designable
+  part, and with the wrench and stretch constraints measured against targets inside the
+  limits (0.97 of each wrench limit; stretch 1.42 for the joint run), so that a trajectory
+  found on one mesh stays inside the limits on the next. COBYQA as in Thrust 1.
+- **Alternation.** `codesign` runs trajectory, geometry, trajectory, ... on fresh meshes,
+  each phase starting from the last design inside every target. `--resume` continues a saved
+  design.
+- **The trajectory-only design had to be redone.** Thrust 1's optimized trajectory was found
+  on the 5 mm gmsh mesh, where the bar is stiffer. On a 2.5 mm mesh it uses 89% of the
+  wrench limit. Re-optimized on the 2.5 mm bar (228 simulations): 29.71 -> 31.37 on its mesh,
+  stopped by the stretch target and the acceleration limit. That is the fair "trajectory
+  only" design, and it is better than the step 7 shape under Thrust 1's trajectory.
+- **The joint run** (2.5 mm, from the step 7 shape and Thrust 1's trajectory; log det on each
+  phase's own mesh): trajectory 30.95 -> 31.33; geometry 31.32 -> 31.43; trajectory 31.42 ->
+  31.70; geometry 31.81 -> 31.81 (no uphill step left); trajectory -> 31.83. About 2.5 hours.
+  It crashed once, on a mesh with a sliver that inverted when its boundary was put on the
+  level set; `build_specimen` now asks the mesher again (up to 3 times), and the run was
+  resumed from its checkpoint.
+- **Check: fresh meshes, every hard limit** (`codesign --compare`; mean +- sd of log det;
+  5 meshes each at 2.5 mm, 3 each at 1.6 mm):
+
+  | Design | 2.5 mm | 1.6 mm | se(mu), se(lam) at 1.6 mm, MPa | Inside every limit |
+  |---|---|---|---|---|
+  | Bar, Thrust 1's optimized trajectory | 29.75 +- 0.03 | 29.13 +- 0.03 | 1.08e-4, 0.0206 | yes |
+  | Bar, its best trajectory (trajectory only) | 31.40 +- 0.05 | 30.96 +- 0.01 | 6.4e-5, 0.0105 | yes |
+  | Step 7 shape, Thrust 1's trajectory (geometry only) | 30.92 +- 0.09 | 30.50 +- 0.05 | 7.1e-5, 0.0112 | yes |
+  | **Joint design** | **31.69 +- 0.09** | **31.19 +- 0.05** | 5.7e-5, 0.0089 | yes |
+
+  The joint design beats the trajectory-only design by **+0.29** at 2.5 mm (its worst mesh,
+  31.61, is above the other's best, 31.47) and **+0.23** at 1.6 mm (31.15 against 30.97), and
+  the geometry-only design by +0.78 and +0.69. Against the trajectory-only design that is 15%
+  less predicted error on lam and 10% less on mu at 1.6 mm. Limits on the joint design's
+  meshes: wrench use 0.97 and 0.95; stretch 1.41 to 1.43 and 1.44 to 1.46 (limit 1.5);
+  volume 108.0%.
+- **What this says, plainly.** Most of the improvement over Thrust 1's design comes from the
+  trajectory (+1.65 at 2.5 mm), not the shape. With the trajectory already re-optimized, the
+  shape adds +0.29: real (three to five times the mesh noise, at both resolutions) but small.
+  The shape the optimizer can reach is a few millimetres of thickening within a 110% volume
+  cap, a 30 mm envelope and fixed mounting zones, and at the end both the stretch target and
+  the volume cap were binding. Whether a more different shape would do better is not
+  something this run can answer: the geometry optimizer is local and started from the bar.
+- Tests: `test_geometry_design_codesign.py` 5 (8 min; one whole short round of co-design at
+  5 mm), `_pipeline.py` 13 with the mesh-retry test. Whole suite: 123 passed (32 min).
