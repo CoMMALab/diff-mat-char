@@ -20,7 +20,7 @@ For each one the script meshes the shape afresh, runs the experiment, and report
 
 It writes ``geometry_design_demo.json`` (every number in the figure) and
 ``geometry_design_demo.png``. Needs a CUDA GPU with the newton_mk libraries built and the
-fTetWild binary (see the README). About 12 minutes for 10 samples, an hour for 60.
+fTetWild binary (see the README). About 7 minutes for 10 samples, half an hour for 60.
 
 Every run meshes anew, and the mesher is not reproducible: ``log det`` of one design moves by
 about 0.1 from run to run. The differences this script reports between designs 3, 4 and 5 are a

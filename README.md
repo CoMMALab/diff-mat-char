@@ -125,7 +125,7 @@ uv run python -m diff_mat_char.geometry_design.demo --samples 10
 Needs what the experiment-design demonstration needs, plus the
 [fTetWild](https://github.com/wildmeshing/fTetWild) binary, which meshes the shapes: build it
 and put it at `~/.local/bin/fTetWild`, or point `DMC_FTETWILD` at it. With `--samples 10` it
-takes about twelve minutes; the default 60 takes an hour. It writes
+takes about seven minutes; the default 60 takes about half an hour. It writes
 `runs/geometry_design_demo/geometry_design_demo.{png,json}` and prints a table and, for each
 of the three claims below, PASS or FAIL.
 

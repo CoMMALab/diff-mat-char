@@ -18,7 +18,7 @@ record, whose "must know" notes still apply: `docs/thrust1-progress.md`. This re
 | 7a | Geometry optimization: the limits in the gradient, meshes that can follow | **done** (`63eff59`, diff-vbd `18b1693`) |
 | 7b | Geometry optimization: an optimizer that works, the run, the check | **done** (`6efbcc0`) |
 | 8 | Joint co-design | **done** (`1724685`) |
-| 9 | Demo | next |
+| 9 | Demo | **done** (`e7231c6`) |
 
 ## Assumptions (the user has not confirmed these numbers)
 
@@ -178,6 +178,9 @@ record, whose "must know" notes still apply: `docs/thrust1-progress.md`. This re
     `--deselect external/diff-vbd/tests/test_static.py::SolveStaticTests::test_material_object_and_lame_floats_are_the_same_default_material`
     (path as pytest prints it when run from this repo's root).
 
+- **Every step is done; the loop has stopped.** To run the demonstration: README, section
+  "Geometry and trajectory co-design". The open questions above are still open and are the
+  user's to answer.
 - **Step 8 is done. What step 9 (the demo) builds on:**
   - Saved designs in `assets/designs/`: `beam_d_optimal.json` (Thrust 1: manual and
     optimized trajectories), `bar_trajectory_d_optimal.json` (the bar's best trajectory at
@@ -659,3 +662,63 @@ Commit `1724685`. `src/diff_mat_char/geometry_design/codesign.py`, tests in
   something this run can answer: the geometry optimizer is local and started from the bar.
 - Tests: `test_geometry_design_codesign.py` 5 (8 min; one whole short round of co-design at
   5 mm), `_pipeline.py` 13 with the mesh-retry test. Whole suite: 123 passed (32 min).
+
+
+## Step 9: the demonstration (done)
+
+Commit `e7231c6`. `src/diff_mat_char/geometry_design/demo.py` and `animate.py`,
+`tests/test_geometry_design_demo.py`, `docs/figures/geometry_design_demo.{png,json}`,
+`docs/animations/{bar_best_trajectory,optimized_shape,joint_design}.mp4`, README section
+"Geometry and trajectory co-design".
+
+- **Five designs, not four.** The step list's four plus the bar under its own best
+  trajectory, because that is the fair trajectory-only design (step 8).
+- **The committed run** (`--samples 200 --out docs/figures`, 70 minutes, one fresh 2.5 mm
+  mesh per design):
+
+  | Design | log det | se(mu) %, predicted / MC | se(lam) %, predicted / MC | variance / bound, mu, lam | joint (2) | wrench use | stretch |
+  |---|---|---|---|---|---|---|---|
+  | Bar, manual trajectory | 25.17 | 0.0616 / 0.0669 | 1.507 / 1.634 | 1.18, 1.18 | 2.44 | 0.80 | 1.07 |
+  | Bar, Thrust 1 trajectory | 29.74 | 0.0214 / 0.0212 | 0.379 / 0.374 | 0.98, 0.98 | 2.06 | 0.89 | 1.36 |
+  | Bar, its best trajectory | 31.35 | 0.0139 / 0.0140 | 0.214 / 0.212 | 1.01, 0.98 | 2.02 | 0.95 | 1.45 |
+  | Optimized shape, Thrust 1 trajectory | 31.16 | 0.0149 / 0.0147 | 0.200 / 0.209 | 0.98, 1.09 | 2.11 | 0.93 | 1.44 |
+  | Joint design | 31.75 | 0.0122 / 0.0120 | 0.168 / 0.165 | 0.97, 0.96 | 1.87 | 0.97 | 1.37 |
+
+  With 200 fits, a variance ratio within 0.30 of 1 and a joint statistic within 0.42 of 2
+  are sampling error. The script's own verdicts: (a) PASS, 31.16 against 29.74; (b) PASS,
+  31.75 against 31.35 and 31.16, every design inside every limit; (c) PASS, variance within
+  0.09 of the bound and joint statistic within 0.13 of 2 for the three optimized designs.
+  The optimized shape's mesh in this run was a favourable draw (31.16; its five-mesh average
+  is 30.92 +- 0.09), which is why the script also prints the multi-mesh record.
+- **The manual trajectory** is outside the bands a little (variance 1.18, joint 2.44, 3.2
+  sampling errors): the same nonlinearity Thrust 1's demo flagged for weak trajectories. It
+  is not one of the designs claim (c) is about.
+- **Figure.** Log det, predicted against Monte Carlo errors for each parameter, the fits of
+  the three optimized designs with their predicted 95% regions, and the cross-section area
+  of the two shapes along the axis (up to +39% and +41% just before the sensor-end mounting
+  zone). Palette checked with the dataviz validator (five categorical slots, no failures).
+- **Renders.** `geometry_design.animate` meshes each of the three optimized designs at
+  1.6 mm, simulates, exports and renders through `experiment_design.animate`'s pipeline
+  (3 s a frame, 5 minutes a video).
+- **Check: a clean checkout, following the README.** `git clone --branch thrust2-geometry`,
+  `git submodule update --init` (pin `18b1693`, fetched), `uv sync --extra cuda`, the
+  newton_mk build, then `uv run python -m diff_mat_char.geometry_design.demo --samples 10`:
+  ran to the end in 6 minutes, wrote its figure and JSON, every verdict PASS (log det 25.12,
+  29.70, 31.35, 30.96, 31.77). `tests/test_geometry_design_demo.py` and `_sdf.py` there: 17
+  passed. fTetWild came from `~/.local/bin/fTetWild` as the README says.
+- Tests: whole suite 131 passed (36 min); `test_geometry_design_demo.py` 8.
+
+## Summary of Thrust 2
+
+On fresh meshes, mean log det at 2.5 mm / 1.6 mm: bar under Thrust 1's trajectory 29.75 /
+29.13; bar under its best trajectory 31.40 / 30.96; optimized shape under Thrust 1's
+trajectory 30.92 / 30.50; joint design 31.69 / 31.19. All inside every limit. So:
+
+- (a) a designed shape beats the bar under a fixed trajectory by 1.2 to 1.4;
+- (b) the joint design beats trajectory-only by 0.2 to 0.3 and geometry-only by 0.7 to 0.8;
+- (c) Monte Carlo recovery matches the predicted errors to within sampling error.
+
+What should temper it: most of the gain over Thrust 1 is the trajectory re-optimized on a
+finer mesh; the shape's own contribution is small; the shape is a local optimum near the bar
+under tight assumed limits; the stretch limit was redefined (open question 2); log det still
+falls with mesh refinement (open question 1); noise model and limits are placeholders.
