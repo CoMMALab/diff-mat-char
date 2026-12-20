@@ -10,8 +10,8 @@ record, whose "must know" notes still apply: `docs/thrust1-progress.md`. This re
 | # | Step | State |
 |---|------|-------|
 | 1 | Neural geometry (residual SDF) | **done** (`5d4da8e`) |
-| 2 | Geometry to simulation (dual contouring, fTetWild, Specimen) | next |
-| 3 | Mesh motion (boundary on the level set, harmonic extension) | |
+| 2 | Geometry to simulation (dual contouring, fTetWild, Specimen) | **done** (`d8ca9c6`) |
+| 3 | Mesh motion (boundary on the level set, harmonic extension) | next |
 | 4 | Reference-geometry derivative of the wrench, in diff-vbd | |
 | 5 | Gradient of the information objective (mixed adjoint) | |
 | 6 | Constraints | |
@@ -32,7 +32,18 @@ record, whose "must know" notes still apply: `docs/thrust1-progress.md`. This re
 
 ## Open questions for the user
 
-None blocking.
+1. **Log det is strongly mesh-dependent, and most of the dependence is in lam (found in step
+   2; numbers below).** On linear tets at nu = 0.45, coarser meshes lock, and locking makes
+   the response artificially sensitive to lam. So a coarse mesh reports more information
+   about lam than a fine one, and the figure has not converged at the finest mesh tried.
+   Thrust 1's headline numbers were computed at 5 mm and overstate how well lam can be
+   identified (optimized trajectory: 0.105% predicted at 5 mm, 0.31% to 0.49% at 1.6 mm).
+   The ranking of the three trajectories is the same on every mesh.
+   For Thrust 2 this is a threat to validity: a geometry optimizer working on a coarse mesh
+   is rewarded for shapes that lock. Not blocking steps 3 to 6 (infrastructure). Before step
+   7 a choice is needed: optimize on a fine mesh and pay for it, verify every gain on a finer
+   mesh (already required), or move to an element that does not lock. Until told otherwise
+   the loop will optimize at 2.5 mm and verify at 1.6 mm and finer.
 
 ## What the next iteration must know
 
@@ -46,7 +57,29 @@ None blocking.
   branches precisely so its gradient is the unit normal at phi = 0. The one-line textbook
   form returns half the normal on the faces and NaN inside under JAX. On the bar's edges and
   corners the gradient is still a subgradient (an average of the adjoining normals).
-- Tests for this work: `tests/test_geometry_design_*.py`. Step 1's run on CPU in 23 s.
+- Tests for this work: `tests/test_geometry_design_*.py`. Step 1's run on CPU in 23 s; step
+  2's take 3 minutes and need the GPU and the fTetWild binary (skipped without them).
+- `geometry_design.tetmesh.build_specimen(config, params, edge_length=5.0, grid_spacing=2.5,
+  dt=..., gravity=...)` returns `GeometrySpecimen(specimen, boundary_vertices,
+  boundary_triangles, projection_distance)`; `.points`, `.tets`. `specimen` is an
+  `experiment_design.specimen.Specimen`, so everything in Thrust 1 takes it.
+  `specimen_from_mesh(config, params, points, tets, tolerance=...)` is the half that does not
+  care where the tets came from. Building one takes 4 to 15 s, almost all of it fTetWild.
+- **fTetWild is not reproducible.** Two runs on identical input give different meshes (515
+  and 632 vertices for the bar at 5 mm, on one thread; `--max-threads` does not help). Log
+  det re-evaluated on a fresh mesh of the same shape moves by 0.2 to 0.5 at 5 mm. Any
+  comparison of two shapes on freshly made meshes has that noise in it; comparisons along
+  one fixed-connectivity mesh do not.
+- **fTetWild envelope.** Keep `tetmesh.EPSILON = 1e-3` (its default). At 2e-4 curved shapes
+  got sliver tets (1e-5 mm^3) that inverted when boundary nodes were moved, and meshing took
+  55 s instead of 2.
+- **Mesh-to-mesh scatter of log det is 1 to 2.4** between Thrust 1's own meshes; see open
+  question 1. Do not read anything into log det differences smaller than that across
+  different meshes.
+- A symmetric bar pulled straight should read only Fz. On an unstructured mesh it also reads
+  spurious lateral forces and torques (up to 1.3 N*mm of torque at 5 mm, five times the
+  sensor noise), and those carry spurious information: the axial pull's log det is inflated
+  by 2 to 4 on coarse meshes.
 - Commit rule that was learned the hard way: run tests, read the result, commit separately.
 
 ## Step 1: neural geometry (done)
@@ -77,3 +110,55 @@ None blocking.
   everywhere inside the bar (square root of zero), and half-length normals on the surface
   (kinks of max and min at zero). Fixed by branching on inside/outside.
 - Tests: `tests/test_geometry_design_sdf.py` (9 pass, CPU).
+
+## Step 2: geometry to simulation (done)
+
+- `extraction.dual_contour(config, params, spacing=2.5)`: classical dual contouring on a
+  half-cell-offset grid. Crossings by bisection on the field, normals from its gradient, one
+  vertex per cell from the tangent planes of its crossings (unconstrained directions dropped),
+  then put on the level set. `enclosed_volume`, `open_edges` for checks.
+- `tetmesh`: `tetrahedralize` (fTetWild, `-a edge_length -e 1e-3`), `boundary_triangles`,
+  `specimen_from_mesh`, `build_specimen`. Boundary nodes are projected onto phi = 0 and the
+  mounting-face nodes onto z = 0 and z = 80.
+- Check, extracted surface of the bar, at grid spacings 5, 2.5 and 1.25 mm: closed (no open
+  edges), every vertex on the box to 1e-14 mm (the check asked for 0.1), a vertex at each
+  of the eight corners to 1e-14, volume 32000.0000. Sharp edges are kept exactly.
+- Check, meshed bar: boundary nodes on phi = 0 to round-off; the base and moving sets are
+  exactly the nodes on z = 0 and z = 80 and span the full 20 x 20 face; volume within 2e-5
+  of 32000; smallest tet 3.1 mm^3 at 5 mm and 0.28 mm^3 at 2.5 mm.
+- Check, pipeline against Thrust 1 on Thrust 1's own gmsh mesh (5 mm): identical node sets
+  and positions, log det equal to 1e-5 and wrenches to 1e-6 for all three trajectories. This
+  is the test that the pipeline is right; it has no mesh scatter in it.
+- Check as written (log det of the bar through the whole pipeline against Thrust 1, within
+  the mesh-to-mesh difference). Log det, and predicted standard errors as % of (mu, lam):
+
+  | Mesh | Vertices | Axial pull | Pull with twist | Optimized |
+  |---|---|---|---|---|
+  | gmsh 5 mm (Thrust 1) | 450 | 21.52 (0.66, 9.0) | 25.98 (0.079, 1.05) | 32.49 (0.015, 0.105) |
+  | gmsh 2.5 mm | 2,257 | 20.16 (0.93, 17.6) | 24.22 (0.129, 2.45) | 31.19 (0.017, 0.187) |
+  | gmsh 1.6 mm | 7,081 | 19.42 (1.19, 25.4) | 23.73 (0.135, 3.09) | 30.14 (0.020, 0.308) |
+  | fTetWild 5 mm | 557 | 23.82 (0.16, 2.8) | 24.62 (0.111, 2.03) | 31.37 (0.018, 0.178) |
+  | fTetWild 5 mm, again | 536 | 23.57 | 24.40 | 31.85 |
+  | fTetWild 2.5 mm | 3,708 | 21.14 (0.48, 10.8) | 25.13 (0.062, 1.54) | 29.72 (0.022, 0.382) |
+  | fTetWild 1.6 mm | 16,681 | 19.83 (0.87, 20.6) | 25.54 (0.048, 1.25) | 29.19 (0.024, 0.493) |
+
+  Thrust 1 recorded no mesh-to-mesh difference for log det, so it is measured here: between
+  Thrust 1's own three meshes log det differs by 2.10, 2.25 and 2.35 for the three
+  trajectories. fTetWild's bar against gmsh's at the same nominal size differs by at most
+  2.30 (axial pull at 5 mm, which is the spurious-torque case), otherwise by 0.4 to 1.8. So
+  it is inside the largest mesh-to-mesh difference, 2.35, in all nine cases, and inside the
+  same trajectory's own difference in eight of nine. Taken as passing; the honest reading
+  is that this check is weak because the band is so wide.
+- Loaded wrench components, fTetWild against gmsh at the same nominal size, largest
+  relative difference: 16% at 5 mm, 10% at 2.5 mm, 6% at 1.6 mm (optimized trajectory;
+  similar for pull with twist). Torsional stiffness is the mesh-sensitive part: peak twist
+  torque 118, 92, 83 N*mm on gmsh 5, 2.5, 1.6 mm and 100, 82, 79 on fTetWild.
+- Check, perturbed field (a random residual removing 19% of the volume): contours closed
+  and on the level set, meshes with smallest tet 0.31 mm^3, mesh volume within 1% of the
+  sampled volume, mounting faces intact, and all three trajectories simulate with a positive
+  definite information matrix (log det 18.9, 23.3, 28.7).
+- Failure met and fixed: with fTetWild's envelope at 2e-4 the perturbed field produced
+  sliver tets and projecting the boundary inverted 86 of them. Fixed by using the default
+  envelope and putting the contoured vertices on the level set before meshing.
+- Tests: `tests/test_geometry_design_pipeline.py` (12 pass, run twice because fTetWild is
+  not reproducible).
