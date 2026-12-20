@@ -16,8 +16,8 @@ record, whose "must know" notes still apply: `docs/thrust1-progress.md`. This re
 | 5 | Gradient of the information objective (mixed adjoint) | **done** (`0a73f70`, diff-vbd `d7710a9`) |
 | 6 | Constraints | **done** (`9885eb3`) |
 | 7a | Geometry optimization: the limits in the gradient, meshes that can follow | **done** (`63eff59`, diff-vbd `18b1693`) |
-| 7b | Geometry optimization: an optimizer that works, the run, the check | next |
-| 8 | Joint co-design | |
+| 7b | Geometry optimization: an optimizer that works, the run, the check | **done** (`6efbcc0`) |
+| 8 | Joint co-design | next |
 | 9 | Demo | |
 
 ## Assumptions (the user has not confirmed these numbers)
@@ -27,7 +27,9 @@ record, whose "must know" notes still apply: `docs/thrust1-progress.md`. This re
   (`SDFConfig.mount_zone = 10`), then the residual fades in over a further 10 mm
   (`transition = 10`). So only 20 mm < z < 60 mm is fully free.
 - Volume between 70% and 110% of the bar's 32000 mm^3. Minimum feature size 4 mm.
-- Largest principal stretch along the trajectory at most 1.5.
+- Largest principal stretch along the trajectory at most 1.5, **measured over the designable
+  part of the specimen only** (tets whose centroid is more than the 10 mm mounting zone from
+  both faces). My redefinition, made in step 7: see open question 2.
 - Everything assumed in Thrust 1 (sensor noise placeholder, contact-mode motion limits,
   gravity along -z, fixture plate not modelled).
 
@@ -45,6 +47,15 @@ record, whose "must know" notes still apply: `docs/thrust1-progress.md`. This re
    7 a choice is needed: optimize on a fine mesh and pay for it, verify every gain on a finer
    mesh (already required), or move to an element that does not lock. Until told otherwise
    the loop will optimize at 2.5 mm and verify at 1.6 mm and finer.
+
+2. **The stretch limit cannot be applied to every element (decided in step 7; say if you
+   want it otherwise).** At the rim of a bonded face the strain of this model is singular.
+   The bar itself, under the optimized trajectory, reads a largest stretch of 1.377 / 1.466 /
+   1.533 at 5 / 2.5 / 1.6 mm: over the 1.5 limit at 1.6 mm with no design change, and with no
+   limit under refinement. Over the designable part (more than 10 mm from both faces) it
+   converges: 1.377 / 1.354 / 1.360. The limit is applied there. The mounting zones are the
+   same in every design. If the real concern is debonding at the rim, that needs a different
+   criterion (a traction or energy-release measure), not a pointwise stretch.
 
 ## What the next iteration must know
 
@@ -166,6 +177,91 @@ record, whose "must know" notes still apply: `docs/thrust1-progress.md`. This re
     one after the other, never beside `newton_mk_gpu_check.sh`. To exclude the known failure:
     `--deselect external/diff-vbd/tests/test_static.py::SolveStaticTests::test_material_object_and_lame_floats_are_the_same_default_material`
     (path as pytest prints it when run from this repo's root).
+
+- **Step 7 is done. What step 8 builds on:**
+  - The geometry-only design: `assets/designs/geometry_d_optimal.npz` (`sdf.load`), its run
+    history and its comparison with the bar in `geometry_d_optimal.json`.
+  - `geometry_design.optimize_geometry`: `Options` (targets, weights, travel rules),
+    `optimize_geometry(config, params, control, options, checkpoint=)` -> `Result(params,
+    best, history)`, `assess(config, params, control, options, edge_length=)` -> `Assessment`
+    (fresh mesh, log det, usage, stretch, violations), `compare_with_bar(..., edge_length=,
+    repeats=)`. CLI: `python -m diff_mat_char.geometry_design.optimize_geometry [--start
+    saved.npz] [--trajectory NAME] [--updates N --evaluations M] [--out PATH]`, and
+    `--compare`. `--trajectory` only names entries of Thrust 1's design file: step 8 needs to
+    pass arbitrary control points (call `optimize_geometry` directly).
+  - Cost: about 20 s per evaluation at 2.5 mm (rollout, gradient, checks), 25 s when it
+    includes a remesh; an accepted step needs 1.5 evaluations on average. The run that made
+    the design took 180 evaluations, one hour. It had stopped improving by evaluation 70 to
+    130: for step 8's alternation, 40 to 60 evaluations per geometry phase is enough.
+  - **Mesh noise, measured:** standard deviation of log det over fresh fTetWild meshes of one
+    shape is 0.05 to 0.08 at 2.5 mm and 0.01 to 0.12 at 1.6 mm. Compare designs by their means
+    over several fresh meshes (5 at 2.5 mm, 3 at 1.6 mm), never by single meshes.
+  - **Trajectory optimization on a new shape (step 8):** `optimize.DesignProblem(specimen,
+    duration=2.0)` takes any `Specimen`; use `tetmesh.build_specimen(...).specimen` at 2.5 mm.
+    Thrust 1 optimized on the 5 mm gmsh mesh, where the bar is stiffer (locking): that
+    trajectory uses 100% of the wrench limit there but only 89% on a 2.5 mm mesh and 88% at
+    1.6 mm. So "the trajectory-only design" for step 8's comparison should be re-optimized on
+    the 2.5 mm bar, or the joint design will win partly by just using the slack. COBYQA does
+    not see the stretch limit; check it after, and add it as a constraint if it binds.
+  - The geometry optimizer ended against the volume cap (108% of 110%), the stretch target
+    (1.44 of 1.5; 1.45 to 1.47 on 1.6 mm meshes) and the envelope (0.14 mm clear), with wrench
+    use at 0.93. The stretch margin at 1.6 mm is thin: a joint design that stretches more
+    will need `stretch_target` lowered.
+- **Step 7 was split (7a done, 7b next).** What 7b starts from:
+  - `src/diff_mat_char/geometry_design/optimize_geometry.py` exists in the working tree,
+    **uncommitted and untested**. It runs end to end (`python -m
+    diff_mat_char.geometry_design.optimize_geometry --updates N --edge-length 5`): `Options`,
+    `assess` (fresh mesh, every hard limit), `optimize_geometry`, `save_result`. Its plumbing
+    is sound; **its step rule (Adam on the weights) is not and must be replaced.** Measured on
+    the 5 mm mesh: the wrench cost's large early gradients drove the bar from 99.9% to 87%
+    volume in 25 updates, momentum carrying it on long after the cost had reached zero, and log
+    det fell from 31.90 to 31.12 before turning. Forty updates bought nothing.
+  - Plan for the step rule (not yet tried): (1) precondition in shape space, not weight space:
+    `d theta = (J^T J + lambda I)^-1 (J^T c - g_penalty)` with `J = d boundary positions / d
+    theta` (dense, about 9000 x 2273 at 2.5 mm) and `c` the gradient on the boundary nodes
+    (`cotangent[boundary] + extend_transpose(cotangent[interior])`); (2) scale the step to a
+    measured boundary travel; (3) accept a step only if the merit rose on the same mesh,
+    else halve the travel; re-evaluate the reference after each remesh. Return the last
+    accepted feasible shape.
+  - `log_det_shape_gradient(..., wrench_cost=, state_cost=)` gives the gradient of `objective
+    = log det - costs`. `constraints.wrench_limit_cost(limits, target, weight)` and
+    `constraints.stretch_cost(tets, target, weight)` build the two costs; the stretch cost is
+    tied to a mesh's `tets`, so rebuild it after a remesh.
+  - **The bar's wrench use under the optimized trajectory depends on the mesh**: 0.95 to 0.98
+    on five fresh 5 mm fTetWild meshes (log det 31.37 to 31.90), against 1.000 on Thrust 1's
+    gmsh mesh. A wrench target below about 0.98 is active from the first update at 5 mm.
+  - **Travel rules changed.** `tetmesh.build_specimen` now puts free boundary nodes within
+    `EDGE_REACH = 0.25` of a mesh size of a long sharp edge onto it. A mesh must be remade
+    before its boundary has travelled that far: per update at most an eighth of a mesh size,
+    remesh at a quarter. (Earlier notes say a quarter and a half: superseded.)
+  - Print unbuffered (`PYTHONUNBUFFERED=1`) when running in the background, or nothing shows.
+  - diff-vbd's whole suite takes 20 minutes and this repo's 20: run them in the background,
+    one after the other, never beside `newton_mk_gpu_check.sh`. To exclude the known failure:
+    `--deselect external/diff-vbd/tests/test_static.py::SolveStaticTests::test_material_object_and_lame_floats_are_the_same_default_material`
+    (path as pytest prints it when run from this repo's root).
+
+- **Step 7b in progress (working tree, uncommitted).** State when this note was written:
+  - `optimize_geometry.py` rewritten: steepest ascent of the merit in the metric of boundary
+    motion, step sized by measured travel, kept only if the merit rose on the same mesh;
+    checkpoints at every accepted feasible shape; `--start` resumes; `compare_with_bar` puts
+    the shape and the bar on several fresh meshes. `MeshMotion.boundary_jacobian` and
+    `.boundary_cotangent` added. It works: on 5 mm, steps are accepted and the shape slides
+    along the wrench target instead of overshooting.
+  - **Stretch limit redefined (assumption, tell the user):** largest principal stretch over
+    the *designable* part only (tet centroid more than the 10 mm mounting zone from both
+    faces; `constraints.designable_tets`). Over all tets the bar itself reads 1.377 / 1.466 /
+    1.533 at 5 / 2.5 / 1.6 mm (gmsh meshes, optimized trajectory): a singularity at the rim
+    of the bonded faces, over the limit at 1.6 mm with no design change at all. Over the
+    designable part: 1.377 / 1.354 / 1.360.
+  - A long run is going in the background: `--updates 200 --evaluations 400 --edge-length
+    2.5`, log `/tmp/claude-1010/s/547435053164/scratchpad/work/geo25.log`, checkpoints
+    `.../work/geo25.npz` and `.json`. About 20 s per evaluation. First numbers: bar 29.71 at
+    use 0.89; a step of 0.3 mm of travel gains about 0.02; a remesh of the same shape moved
+    log det by +0.06 and +0.26. So single steps are far below mesh noise and the check will
+    need the shape and the bar each averaged over several fresh meshes.
+  - Still to do for 7b: let the run finish; `compare_with_bar` at 2.5 mm and 1.6 mm (several
+    meshes each); tests for the optimizer (a short run raises the merit; refused steps leave
+    the point unchanged; checkpoint/resume); full suites; commit; record.
 
 ## Step 1: neural geometry (done)
 
@@ -442,3 +538,52 @@ making the specimen stiffer. Three things had to exist first. Commits `63eff59`,
 - Tests: this repo 106 passed in the full run, plus 3 new mesh-motion tests run on their own
   (109 in all); `test_geometry_design_constraints.py` now 20, `_information_gradient.py` 6,
   `_mesh_motion.py` 23.
+
+## Step 7b: the optimizer, the run, the check (done)
+
+Commit `6efbcc0`. `src/diff_mat_char/geometry_design/optimize_geometry.py`, tests in
+`tests/test_geometry_design_optimize.py`.
+
+- **Step rule.** Merit = log det - wrench cost - stretch cost - field penalties (volume band,
+  envelope, feature size, Eikonal), each cost aimed inside its limit (wrench 0.97, stretch
+  1.45, volume 72% to 108%, feature 5 mm). A step is the merit's steepest ascent measured in
+  boundary motion, `d theta = (J^T J + lambda I)^-1 d merit / d theta` with `J = d boundary
+  nodes / d theta`; its length is set by measured boundary travel (at most an eighth of a mesh
+  size); it is kept only if the merit rose on the same mesh, else the travel is halved. The
+  mesh is remade before its boundary has travelled a quarter of a mesh size. Only shapes that
+  pass every hard check are returned.
+- **What did not work first** (kept for the record): Adam on the weights. In 40 updates at
+  5 mm it took the bar to 87% volume and log det from 31.90 down to 31.12.
+- **The run.** 2.5 mm, Thrust 1's optimized trajectory, from the bar. 180 evaluations, 118
+  accepted, 19 meshes, one hour; stopped by hand on a plateau (the last 100 evaluations added
+  under 0.2). On the optimizer's own meshes: 29.71 -> 31.16.
+- **The shape** (`geometry_d_optimal.npz`): the bar thickened towards the driven (sensor) end
+  and unevenly around the section. Cross-section area against the bar's: +5% at z = 15 to 35
+  mm, +10% at 40, +18% at 50, +34% at 60 to 65 mm; a ridge along one long edge from mid-length
+  to the driven end that reaches the envelope. Volume 108.0%, thinnest feature over 8 mm, one
+  body, Eikonal error 0.007. It is a few millimetres of change, not a new topology.
+- **Check: fresh meshes, same trajectory, against the bar.**
+
+  | Mesh | Bar, log det | Shape, log det | Gain (means) | Mesh noise (sd) | Worst shape - best bar |
+  |---|---|---|---|---|---|
+  | 2.5 mm, 5 each | 29.72 to 29.86 | 30.90 to 31.07 | **+1.17** | 0.07 | +1.05 |
+  | 1.6 mm, 3 each | 29.09 to 29.32 | 30.43 to 30.46 | **+1.27** | 0.12 | +1.11 |
+
+  The gain is 10 to 16 times the mesh noise and survives the refinement (it is slightly
+  larger at 1.6 mm). Predicted standard errors, bar -> shape: mu 9.7e-5 -> 7.0e-5 MPa (-28%),
+  lam 0.0149 -> 0.0090 MPa (-40%) at 2.5 mm; lam 0.0201 -> 0.0115 MPa (-43%) at 1.6 mm.
+- **Check: all constraints hold** on all 8 fresh meshes of the shape: wrench use 0.93 (2.5 mm)
+  and 0.91 (1.6 mm); stretch over the designable part 1.43 to 1.44 and 1.45 to 1.47 (limit
+  1.5); volume 108.0% (70 to 110); envelope margin +0.14 mm; no thin feature; one body
+  joining the faces; mounts unchanged.
+- **Caveats.** (1) Part of the gain is the wrench slack the bar leaves on these meshes (use
+  0.89 -> 0.93: worth about 0.17 of the 1.17 if wrenches simply scaled); the rest is shape.
+  (2) The stretch limit is the redefined one (open question 2). (3) All of it rests on the
+  placeholder noise model and on linear tets at nu = 0.45 (open question 1); the gain not
+  shrinking from 2.5 to 1.6 mm is the evidence that it is not a locking artefact.
+- **Also fixed here.** `snap_to_edges` now gives up refused moves one at a time and reports
+  `(moved, refused)`; its test checks that exact contract. (The first version of that test
+  asked for something the mesher does not guarantee, at least one such node in four meshes of
+  the plain bar, and failed one run in three.)
+- Tests: 117 passed (22 min). `test_geometry_design_optimize.py` 5, `_mesh_motion.py` 25,
+  `_constraints.py` 21.
