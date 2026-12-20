@@ -202,24 +202,33 @@ def _shrunk(amount):
 
 
 @needs_ftetwild
-@pytest.mark.parametrize("params", [BAR, _shrunk(1.0)], ids=["bar", "shrunk 1 mm"])
-def test_built_meshes_have_no_free_boundary_node_stranded_next_to_a_sharp_edge(params):
+@pytest.mark.parametrize("params, always_some", [(BAR, False), (_shrunk(1.0), True)], ids=["bar", "shrunk 1 mm"])
+def test_free_boundary_nodes_next_to_a_sharp_edge_are_put_on_it(params, always_some):
+    """Over several meshes (the mesher is not reproducible): after the snap the only such nodes
+    left are those whose move was refused because it would squash a tetrahedron, and those are
+    a minority; the boundary is still on the field and no tet is squashed. On the shrunk bar the
+    mesher leaves about fifteen such nodes a mesh; on the bar itself about two, sometimes none."""
     edge_length = 5.0
     reach = tetmesh.EDGE_REACH * edge_length
-    stranded = {}
-    for name, edge_reach in (("as meshed", 0.0), ("snapped", reach)):
-        count = 0
-        for _ in range(3):  # the mesher is not reproducible: several meshes
-            built = tetmesh.build_specimen(CONFIG, params, edge_length=edge_length, edge_reach=edge_reach)
-            free = np.setdiff1d(built.boundary_vertices,
-                                np.concatenate([built.specimen.base_vertices, built.specimen.moving_vertices]))
-            count += int(_near_an_edge(built.points[free], reach).sum())
-            on_field = np.abs(np.asarray(sdf.phi(CONFIG, params, jnp.asarray(built.points[built.boundary_vertices]))))
-            assert on_field.max() < 1e-8
-            assert tetmesh.tet_volumes(built.points, built.tets).min() > 0.0
-        stranded[name] = count
-    assert stranded["as meshed"] > 0  # the mesher does leave such nodes: the snap has work to do
-    assert stranded["snapped"] == 0
+    found = moved = refused = 0
+    for _ in range(4):
+        built = tetmesh.build_specimen(CONFIG, params, edge_length=edge_length, edge_reach=0.0)
+        free = np.setdiff1d(built.boundary_vertices,
+                            np.concatenate([built.specimen.base_vertices, built.specimen.moving_vertices]))
+        points = built.points.copy()
+        before = tetmesh.tet_volumes(points, built.tets)
+        found += int(_near_an_edge(points[free], reach).sum())
+        made, not_made = tetmesh.snap_to_edges(CONFIG, params, points, built.tets, free, reach)
+        assert int(_near_an_edge(points[free], reach).sum()) == not_made
+        on_field = np.abs(np.asarray(sdf.phi(CONFIG, params, jnp.asarray(points[built.boundary_vertices]))))
+        assert on_field.max() < 1e-8
+        assert (tetmesh.tet_volumes(points, built.tets) >= 0.2 * before).all()
+        moved, refused = moved + made, refused + not_made
+    assert found == moved + refused
+    if always_some:
+        assert found >= 20 and refused <= 0.1 * found
+    else:
+        assert refused <= moved
 
 
 @needs_ftetwild
@@ -235,3 +244,22 @@ def test_a_built_mesh_follows_its_faces_inwards_up_to_the_remesh_distance():
         for amount in (1e-4, 1e-2, 0.3, travel):
             moved = motion.positions(_shrunk(amount))  # raises if a node cannot follow
             assert motion.travel(moved) <= np.sqrt(2.0) * amount + 1e-9  # edges travel root two further
+
+
+# ---- the dense boundary Jacobian (used by the geometry optimizer) --------------------------
+
+def test_the_boundary_jacobian_agrees_with_jvp_and_vjp(off_the_bar):
+    from jax.flatten_util import ravel_pytree
+
+    params, _, _, _, motion = off_the_bar
+    jacobian = motion.boundary_jacobian(params)
+    assert jacobian.shape == (3 * len(motion.boundary), ravel_pytree(params)[0].size)
+    direction = _direction(11)
+    pushed = motion.jvp(params, direction)[motion.boundary]
+    np.testing.assert_allclose((jacobian @ np.asarray(ravel_pytree(direction)[0])).reshape(-1, 3), pushed,
+                               rtol=1e-9, atol=1e-12)
+    cotangent = np.random.default_rng(0).normal(size=motion.points.shape)
+    on_boundary = motion.boundary_cotangent(cotangent)
+    assert on_boundary.shape == (len(motion.boundary), 3)
+    pulled = np.asarray(ravel_pytree(motion.vjp(params, cotangent))[0])
+    np.testing.assert_allclose(jacobian.T @ on_boundary.reshape(-1), pulled, rtol=1e-8, atol=1e-10)

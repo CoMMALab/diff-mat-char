@@ -1,0 +1,425 @@
+"""Optimize the specimen's shape for a fixed fixture trajectory.
+
+The design is the neural field's weights. The objective is ``log det`` of the Fisher information
+of the wrench trajectory about ``(mu, lam)``, with every constraint in it from the first update:
+
+* wrench limits and the stretch limit, as costs carried through the same reverse pass as
+  ``log det`` (``information_gradient``), each aimed a little inside its limit;
+* volume band, envelope, minimum feature size and the Eikonal regularizer, as penalties on the
+  field itself (``constraints``), likewise aimed a little inside.
+
+Penalties only steer. What decides whether a shape counts is the hard check, ``assess``: the
+mesh-free geometric checks, the wrench and motion limits and the stretch limit, all at their
+stated values. The optimizer returns the best shape that passed it.
+
+Each update is a step of steepest ascent measured in boundary motion (see
+``optimize_geometry``), sized so that no boundary node moves more than an eighth of a mesh size,
+and kept only if the merit rose on the same mesh. The mesh follows the field at fixed
+connectivity (``MeshMotion``) and is remade by the mesher before its boundary has travelled a
+quarter of a mesh size. Remeshing is forward-only: no gradient passes through it.
+
+    uv run python -m diff_mat_char.geometry_design.optimize_geometry --updates 200 --evaluations 400
+    uv run python -m diff_mat_char.geometry_design.optimize_geometry --compare
+"""
+
+from __future__ import annotations
+
+import argparse
+import dataclasses
+import json
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+from jax.flatten_util import ravel_pytree
+
+from diff_mat_char.experiment_design import information, optimize, sensitivities
+from diff_mat_char.experiment_design.observations import MINI40_SI_40_2, SensorNoise
+from diff_mat_char.experiment_design.trajectory import PoseSpline
+from diff_mat_char.geometry_design import constraints, information_gradient, mesh_motion, sdf, tetmesh
+
+DESIGNS = Path(__file__).resolve().parents[3] / "assets" / "designs"
+GEOMETRY_PATH = DESIGNS / "geometry_d_optimal.npz"
+HISTORY_PATH = DESIGNS / "geometry_d_optimal.json"
+
+
+@dataclass(frozen=True)
+class Options:
+    """Settings of one geometry optimization. Lengths in mm."""
+
+    edge_length: float = 2.5  # tet size the optimizer works on
+    updates: int = 40  # accepted steps
+    evaluations: int = 120  # rollouts with gradient, accepted or not
+    damping: float = 1.0e-3  # of the mean diagonal of J^T J: regularizes the shape-space metric
+    smallest_travel: float = 0.004  # of a mesh size: below this a step is not worth a rollout
+    update_travel: float = 0.125  # of a mesh size: most a boundary node moves in one update
+    #: Of a mesh size: travel since the mesh was made that triggers a remesh. No more than
+    #: ``tetmesh.EDGE_REACH``: nodes nearer than that to a sharp edge were put on it, and the
+    #: rest can follow the field only until a neighbouring face has moved in past them.
+    remesh_travel: float = tetmesh.EDGE_REACH
+    # Where the costs start to act, inside the hard limits, and how hard.
+    wrench_target: float = 0.97
+    wrench_weight: float = 2.0e3
+    stretch_target: float = 1.45
+    stretch_weight: float = 2.0e3
+    volume_margin: float = 0.02  # of the bar's volume, inside each end of the band
+    volume_weight: float = 1.0e4
+    feature_margin: float = 1.0  # mm above the minimum feature size
+    feature_weight: float = 20.0
+    envelope_weight: float = 20.0
+    eikonal_weight: float = 10.0
+    duration: float = 2.0
+    dt: float = 2.0e-2
+    limits: constraints.Limits = constraints.LIMITS
+    rig: optimize.Limits = optimize.RIG_LIMITS
+    noise: SensorNoise = MINI40_SI_40_2
+
+
+@dataclass
+class Assessment:
+    """One shape under one trajectory on one mesh, against every hard limit."""
+
+    log_det: float
+    information: np.ndarray
+    #: Largest use of each rig limit, ``optimize.CONSTRAINT_NAMES`` order.
+    usage: np.ndarray
+    stretch: float
+    geometry: constraints.GeometryReport
+    violations: list[str] = field(default_factory=list)
+    vertices: int = 0
+
+    @property
+    def feasible(self) -> bool:
+        return not self.violations
+
+
+def _violations(geometry, usage, stretch, options: Options) -> list[str]:
+    out = geometry.violations(options.limits)
+    for name, use in zip(optimize.CONSTRAINT_NAMES, usage):
+        if use > 1.0:
+            out.append(f"{name} at {100 * use:.1f}% of its limit")
+    if stretch > options.limits.max_stretch:
+        out.append(f"largest principal stretch {stretch:.3f}, over {options.limits.max_stretch:g}")
+    return out
+
+
+def _motion_usage(spline: PoseSpline, options: Options) -> tuple[float, float]:
+    times = np.concatenate([[0.0], spline.step_times(options.dt)])
+    translation = np.asarray(spline.poses(times))[:, :3]
+    velocity = np.diff(translation, axis=0) / options.dt
+    acceleration = np.diff(np.vstack([np.zeros(3), velocity]), axis=0) / options.dt
+    return (float(np.linalg.norm(velocity, axis=1).max()) / options.rig.speed,
+            float(np.linalg.norm(acceleration, axis=1).max()) / options.rig.acceleration)
+
+
+def _spline(control, options: Options) -> PoseSpline:
+    control = np.asarray(control, dtype=np.float64)
+    return PoseSpline(jnp.asarray(control.reshape(-1, 6)), options.duration)
+
+
+def assess(config: sdf.SDFConfig, params, control, options: Options = Options(), *,
+           edge_length: float | None = None, built: tetmesh.GeometrySpecimen | None = None) -> Assessment:
+    """Mesh the field afresh (or use ``built``), run the trajectory, and check every hard limit."""
+    if built is None:
+        built = tetmesh.build_specimen(config, params, edge_length=edge_length or options.edge_length,
+                                       grid_spacing=min(2.5, edge_length or options.edge_length), dt=options.dt)
+    spline = _spline(control, options)
+    result = sensitivities.tangent_sensitivities(built.specimen, spline)
+    stretch = constraints.trajectory_stretch(built.specimen, spline, config=config)
+    info = information.fisher_information(result.jacobian, options.noise)
+    usage = np.concatenate([constraints.wrench_usage(result.wrenches, options.rig.wrench),
+                            _motion_usage(spline, options)])
+    geometry = constraints.check_geometry(constraints.field_of(config, params), config)
+    return Assessment(information.log_det(info), info, usage, stretch, geometry,
+                      _violations(geometry, usage, stretch, options), built.points.shape[0])
+
+
+# ---- the field's own penalties --------------------------------------------------------------
+
+def _field_penalty(config: sdf.SDFConfig, options: Options):
+    """``penalty(params, probes, key)``: the weighted penalties on the field, each aimed inside its limit."""
+    inner = dataclasses.replace(
+        options.limits,
+        volume_low=options.limits.volume_low + options.volume_margin,
+        volume_high=options.limits.volume_high - options.volume_margin,
+        minimum_feature=options.limits.minimum_feature + options.feature_margin)
+
+    def penalty(params, probes, key):
+        shape = constraints.field_of(config, params)
+        return (options.volume_weight * constraints.volume_penalty(shape, config, inner)
+                + options.envelope_weight * constraints.envelope_penalty(shape, config)
+                + options.feature_weight * constraints.feature_penalty(shape, config, inner, probes)
+                + options.eikonal_weight * sdf.eikonal_loss(config, params, sdf.sample_envelope(config, key, 2000)))
+    return jax.jit(jax.value_and_grad(penalty)), inner
+
+
+# ---- the optimizer --------------------------------------------------------------------------
+
+@dataclass
+class Result:
+    config: sdf.SDFConfig
+    params: list  # the last accepted weights that satisfied every hard limit
+    best: dict  # its history row
+    history: list[dict]  # every evaluation, accepted or not
+    options: Options
+
+
+@dataclass
+class _Point:
+    """One evaluated shape on one mesh: its merit, its gradient in the weights, its record."""
+
+    params: list
+    merit: float
+    ascent: np.ndarray  # d merit / d weights, flattened
+    row: dict
+
+
+def optimize_geometry(config: sdf.SDFConfig, params, control, options: Options = Options(), *,
+                      log=print, checkpoint=None) -> Result:
+    """Climb ``log det`` in the field's weights under ``control``, inside every constraint.
+
+    ``checkpoint(params, row, history)`` is called at every accepted shape that satisfies every
+    hard limit, so a long run can be stopped and its last such shape used.
+
+    The merit is ``log det`` minus the wrench and stretch costs and the field's penalties. A
+    step is the merit's steepest ascent *measured in boundary motion*,
+
+        d theta = (J^T J + lambda I)^-1 d merit / d theta,    J = d boundary nodes / d theta,
+
+    so it does not depend on how the network happens to parametrize the shape. Its length is
+    set by how far the boundary actually travels. A step is kept only if the merit, evaluated
+    on the same mesh, went up; otherwise the travel is halved.
+    """
+    spline = _spline(control, options)
+    speed, acceleration = _motion_usage(spline, options)
+    penalty, inner = _field_penalty(config, options)
+    wrench_cost = constraints.wrench_limit_cost(options.rig.wrench, options.wrench_target, options.wrench_weight)
+    key = jax.random.PRNGKey(0)  # one fixed sample for the Eikonal term: the merit is deterministic
+    _, unravel = ravel_pytree(params)
+    size = options.edge_length
+    history: list[dict] = []
+    state = {"meshes": 0}
+
+    def remesh(at):
+        built = tetmesh.build_specimen(config, at, edge_length=size, grid_spacing=min(2.5, size), dt=options.dt)
+        motion = mesh_motion.MeshMotion(config, at, built.points, built.tets, built.boundary_vertices)
+        state["meshes"] += 1
+        # The stretch limit applies to the designable part (``constraints.designable_tets``).
+        limited = built.tets[constraints.designable_tets(config, built.points, built.tets)]
+        return built, motion, constraints.stretch_cost(limited, options.stretch_target, options.stretch_weight), limited
+
+    def evaluate(at, mesh, note) -> _Point | None:
+        """The merit and its gradient at ``at`` on ``mesh``; ``None`` if the shape cannot be simulated."""
+        built, motion, stretch_cost, limited = mesh
+        started = time.perf_counter()
+        try:
+            nodes = motion.positions(at)
+            gradient = information_gradient.log_det_shape_gradient(
+                built.specimen.with_rest_positions(nodes), spline, noise=options.noise,
+                wrench_cost=wrench_cost, state_cost=stretch_cost)
+        except (RuntimeError, FloatingPointError) as error:
+            log(f"    not evaluated ({type(error).__name__}: {str(error)[:100]})")
+            return None
+        shape = constraints.field_of(config, at)
+        probes = constraints.feature_probes(shape, config, inner)
+        # Padded with copies of its last point (deep in the mounting block, where the penalty is
+        # zero) to a multiple of 4096, so the compiled penalty is reused from call to call.
+        probes = jnp.concatenate([probes, jnp.repeat(probes[-1:], -len(probes) % 4096, axis=0)])
+        penalty_value, penalty_gradient = penalty(at, probes, key)
+        geometry = constraints.check_geometry(shape, config)
+        usage = np.concatenate([constraints.wrench_usage(gradient.wrenches, options.rig.wrench),
+                                [speed, acceleration]])
+        stretch = constraints.max_principal_stretch(nodes, limited, gradient.positions)
+        violations = _violations(geometry, usage, stretch, options)
+        merit = float(gradient.objective - float(penalty_value))
+        row = {
+            "evaluation": len(history), "mesh": state["meshes"], "vertices": int(nodes.shape[0]), "note": note,
+            "log_det": float(gradient.log_det), "merit": merit,
+            "wrench_cost": gradient.wrench_cost, "stretch_cost": gradient.state_cost,
+            "field_penalty": float(penalty_value), "usage": float(usage.max()), "stretch": float(stretch),
+            "volume": geometry.volume_fraction, "feature": geometry.minimum_feature,
+            "envelope_margin": geometry.envelope_margin, "eikonal": geometry.eikonal,
+            "travel": motion.travel(nodes), "violations": violations, "accepted": False,
+            "seconds": time.perf_counter() - started,
+        }
+        history.append(row)
+        log(f"  {row['evaluation']:3d} mesh {row['mesh']:2d} {note:9s} log det {row['log_det']:.3f}  merit {merit:.3f} "
+            f"(wrench {row['wrench_cost']:.3f} stretch {row['stretch_cost']:.3f} field {row['field_penalty']:.3f})  "
+            f"use {row['usage']:.3f}  stretch {stretch:.3f}  volume {100 * row['volume']:.1f}%  "
+            f"feature {row['feature']:.1f}  travel {row['travel']:.2f}  {row['seconds']:.0f} s"
+            + ("" if not violations else f"  VIOLATES: {'; '.join(violations)}"))
+        on_boundary = motion.boundary_cotangent(gradient.rest_gradient)
+        jacobian = motion.boundary_jacobian(at)
+        ascent = jacobian.T @ on_boundary.reshape(-1) - np.asarray(ravel_pytree(penalty_gradient)[0])
+        point = _Point(at, merit, ascent, row)
+        point.jacobian = jacobian
+        return point
+
+    def direction(point: _Point) -> np.ndarray:
+        """Steepest ascent of the merit in the metric of boundary motion (regularized)."""
+        jacobian = point.jacobian
+        gram = jacobian.T @ jacobian
+        damping = options.damping * np.trace(gram) / gram.shape[0] + 1e-30
+        return np.linalg.solve(gram + damping * np.eye(gram.shape[0]), point.ascent)
+
+    def trial_along(point: _Point, step: np.ndarray, motion, travel: float, ceiling: float):
+        """``(point moved along step, the multiple of step taken)``, sized so that the boundary
+        travels ``travel`` mm in this update (measured) and the multiple stays under ``ceiling``;
+        ``None`` when the mesh cannot follow even a tenth of that travel."""
+        flat = np.asarray(ravel_pytree(point.params)[0])
+        before = motion.positions(point.params, check=False)[motion.boundary]
+        predicted = float(np.linalg.norm((point.jacobian @ step).reshape(-1, 3), axis=1).max())
+        if not predicted > 0.0:
+            return None
+        scale = min(travel / predicted, ceiling)
+        for _ in range(8):
+            trial = unravel(jnp.asarray(flat + scale * step))
+            try:
+                after = motion.positions(trial)[motion.boundary]
+            except mesh_motion.MeshMotionError:
+                scale *= 0.5
+                continue
+            moved = float(np.linalg.norm(after - before, axis=1).max())
+            if moved <= 1.25 * travel:
+                return (trial, scale) if moved >= 0.1 * travel else None
+            scale *= max(0.5, travel / moved) * 0.95
+        return None
+
+    mesh = remesh(params)
+    point = evaluate(params, mesh, "start")
+    if point is None:
+        raise RuntimeError("the starting shape could not be simulated")
+    point.row["accepted"] = True
+    accepted_feasible = (point.params, point.row) if not point.row["violations"] else None
+    largest = options.update_travel * size
+    travel, updates, fresh_mesh = largest, 0, True
+    ceiling = np.inf  # half the multiple of the step that was last refused from this point
+    if checkpoint is not None and accepted_feasible is not None:
+        checkpoint(*accepted_feasible, history)
+    while updates < options.updates and len(history) < options.evaluations:
+        found = trial_along(point, direction(point), mesh[1], travel, ceiling)
+        candidate = evaluate(found[0], mesh, "trial") if found is not None else None
+        if candidate is not None and candidate.merit > point.merit:
+            point, updates, fresh_mesh, ceiling = candidate, updates + 1, False, np.inf
+            point.row["accepted"] = True
+            if not point.row["violations"]:
+                accepted_feasible = (point.params, point.row)
+                if checkpoint is not None:
+                    checkpoint(*accepted_feasible, history)
+            travel = min(largest, 1.5 * travel)
+            if point.row["travel"] > options.remesh_travel * size - largest:
+                mesh = remesh(point.params)
+                moved = evaluate(point.params, mesh, "remeshed")
+                if moved is None:
+                    break
+                point, fresh_mesh = moved, True
+                point.row["accepted"] = True
+            continue
+        travel *= 0.5
+        if found is not None:
+            ceiling = 0.5 * found[1]
+        if travel < options.smallest_travel * size:
+            if fresh_mesh:
+                log("  no uphill step of any useful size on a fresh mesh: stopping")
+                break
+            # Perhaps the mesh, not the shape, is what stands in the way: try once on a new one.
+            mesh = remesh(point.params)
+            moved = evaluate(point.params, mesh, "remeshed")
+            if moved is None:
+                break
+            point, fresh_mesh, travel, ceiling = moved, True, largest, np.inf
+            point.row["accepted"] = True
+    if accepted_feasible is None:
+        raise RuntimeError("no accepted shape satisfied every constraint")
+    return Result(config, accepted_feasible[0], accepted_feasible[1], history, options)
+
+
+def compare_with_bar(config: sdf.SDFConfig, params, control, options: Options = Options(), *,
+                     edge_length: float, repeats: int = 3, log=print) -> dict:
+    """The shape and the bar under ``control``, each on ``repeats`` fresh meshes of size ``edge_length``.
+
+    The mesher is not reproducible, so every mesh is a new draw: the spread of ``log det`` over
+    the repeats is the mesh noise that a gain has to clear. Returns the per-mesh figures and a
+    summary: ``gain`` (difference of the means), ``noise`` (the larger of the two standard
+    deviations) and ``worst_gain`` (the shape's worst mesh against the bar's best).
+    """
+    bar = sdf.init_params(config, jax.random.PRNGKey(0))
+    out = {"edge_length": edge_length}
+    for name, weights in (("bar", bar), ("shape", params)):
+        rows = []
+        for index in range(repeats):
+            result = assess(config, weights, control, options, edge_length=edge_length)
+            rows.append({"log_det": result.log_det, "usage": float(result.usage.max()), "stretch": result.stretch,
+                         "vertices": result.vertices, "violations": result.violations,
+                         "standard_errors": np.sqrt(np.diag(np.linalg.inv(result.information))).tolist(),
+                         "volume": result.geometry.volume_fraction, "feature": result.geometry.minimum_feature})
+            log(f"  {edge_length:g} mm {name:5s} mesh {index}: log det {result.log_det:.3f}  use {rows[-1]['usage']:.3f}  "
+                f"stretch {result.stretch:.3f}  {result.vertices} vertices"
+                + ("" if result.feasible else f"  VIOLATES: {'; '.join(result.violations)}"))
+        out[name] = rows
+    values = {name: np.array([row["log_det"] for row in out[name]]) for name in ("bar", "shape")}
+    out["gain"] = float(values["shape"].mean() - values["bar"].mean())
+    out["noise"] = float(max(values["shape"].std(ddof=1), values["bar"].std(ddof=1))) if repeats > 1 else float("nan")
+    out["worst_gain"] = float(values["shape"].min() - values["bar"].max())
+    out["feasible"] = all(not row["violations"] for row in out["shape"])
+    return out
+
+
+def save_result(result: Result, geometry_path=GEOMETRY_PATH, history_path=HISTORY_PATH, extra: dict | None = None):
+    sdf.save(geometry_path, result.config, result.params)
+    record = {
+        "options": {k: v for k, v in dataclasses.asdict(result.options).items()
+                    if isinstance(v, (int, float, str))},
+        "best": result.best, "history": result.history, **(extra or {}),
+    }
+    Path(history_path).write_text(json.dumps(record, indent=1))
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--updates", type=int, default=Options.updates)
+    parser.add_argument("--evaluations", type=int, default=Options.evaluations)
+    parser.add_argument("--edge-length", type=float, default=Options.edge_length)
+    parser.add_argument("--trajectory", default="optimized", help="name in the Thrust 1 design file")
+    parser.add_argument("--start", type=Path, default=None, help="a saved geometry to continue from (default: the bar)")
+    parser.add_argument("--out", type=Path, default=GEOMETRY_PATH)
+    parser.add_argument("--compare", action="store_true",
+                        help="do not optimize: put the saved geometry (--out) and the bar on fresh meshes "
+                             "at 2.5 mm (5 each) and 1.6 mm (3 each) and record the comparison beside it")
+    args = parser.parse_args()
+    if args.compare:
+        config, params = sdf.load(args.out)
+        control = optimize.load_controls(optimize.DESIGN_PATH)[args.trajectory]
+        record = json.loads(args.out.with_suffix(".json").read_text())
+        record["comparison"] = {}
+        for size, repeats in ((2.5, 5), (1.6, 3)):
+            result = compare_with_bar(config, params, control, edge_length=size, repeats=repeats)
+            print(f"{size:g} mm: gain {result['gain']:.3f}, mesh noise (sd) {result['noise']:.3f}, worst shape "
+                  f"minus best bar {result['worst_gain']:.3f}, inside every limit: {result['feasible']}")
+            record["comparison"][f"{size:g}"] = result
+            args.out.with_suffix(".json").write_text(json.dumps(record, indent=1))
+        return
+    options = Options(updates=args.updates, edge_length=args.edge_length, evaluations=args.evaluations)
+    if args.start is None:
+        config = sdf.SDFConfig()
+        params = sdf.init_params(config, jax.random.PRNGKey(0))
+    else:
+        config, params = sdf.load(args.start)
+    control = optimize.load_controls(optimize.DESIGN_PATH)[args.trajectory]
+    history_path = args.out.with_suffix(".json")
+
+    def checkpoint(weights, row, history):
+        save_result(Result(config, weights, row, history, options), args.out, history_path,
+                    {"trajectory": args.trajectory})
+
+    result = optimize_geometry(config, params, control, options, checkpoint=checkpoint)
+    save_result(result, args.out, history_path, {"trajectory": args.trajectory})
+    print(f"result: evaluation {result.best['evaluation']}, log det {result.best['log_det']:.3f} "
+          f"(start {result.history[0]['log_det']:.3f}); saved {args.out}")
+
+
+if __name__ == "__main__":
+    main()

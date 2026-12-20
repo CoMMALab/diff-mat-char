@@ -36,6 +36,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import scipy.sparse as sparse
+from jax.flatten_util import ravel_pytree
 from scipy.sparse.linalg import splu
 
 from diff_mat_char.geometry_design import sdf
@@ -212,6 +213,19 @@ class MeshMotion:
         on_boundary = cotangent[self.boundary] + self.extend_transpose(cotangent[self.interior])
         _, pull = jax.vjp(self._boundary_positions, params)
         return pull(jnp.asarray(on_boundary))[0]
+
+    def boundary_jacobian(self, params) -> np.ndarray:
+        """``d boundary positions / d weights`` as a dense matrix, ``(3 B, P)``, with the weights
+        flattened by ``jax.flatten_util.ravel_pytree``. For steps measured in boundary motion."""
+        flat, unravel = ravel_pytree(params)
+        jacobian = jax.jacfwd(lambda t: self._boundary_positions(unravel(t)).reshape(-1))(flat)
+        return np.asarray(jacobian)
+
+    def boundary_cotangent(self, cotangent) -> np.ndarray:
+        """A gradient with respect to all nodes ``(V, 3)`` as one with respect to the boundary
+        nodes alone ``(B, 3)``: the interior follows the boundary by the harmonic extension."""
+        cotangent = np.asarray(cotangent, dtype=np.float64)
+        return cotangent[self.boundary] + self.extend_transpose(cotangent[self.interior])
 
     def boundary_velocity(self, params, tangent) -> np.ndarray:
         """The minimum-norm boundary motion of thrust2.md, ``-(grad phi / |grad phi|^2) d phi``, ``(B, 3)``.

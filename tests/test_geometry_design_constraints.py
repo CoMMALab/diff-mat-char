@@ -177,7 +177,7 @@ def test_the_bar_stays_inside_the_mechanical_limits_on_the_committed_trajectorie
     for name, control in controls.items():
         evaluation = problem.evaluate(control)
         assert evaluation.feasible, f"{name}: usage {evaluation.usage}"
-        stretch = constraints.trajectory_stretch(beam, problem.spline(control))
+        stretch = constraints.trajectory_stretch(beam, problem.spline(control), config=CONFIG)
         assert 1.0 < stretch <= constraints.LIMITS.max_stretch, f"{name}: stretch {stretch}"
         print(f"{name}: largest stretch {stretch:.3f}, largest limit use {evaluation.usage.max():.3f}")
 
@@ -192,7 +192,7 @@ def test_mechanical_violations_are_detected():
     evaluation = problem.evaluate(control)
     assert evaluation.simulated and not evaluation.feasible
     assert evaluation.usage[2] > 1.0  # axial force
-    assert constraints.trajectory_stretch(beam, problem.spline(control)) > constraints.LIMITS.max_stretch
+    assert constraints.trajectory_stretch(beam, problem.spline(control), config=CONFIG) > constraints.LIMITS.max_stretch
 
 
 @pytest.mark.parametrize("seed", [0, 1, 2])
@@ -206,3 +206,19 @@ def test_a_gently_rippled_bar_has_no_thin_feature(seed):
     assert 0.05 < float(jnp.abs(BAR_FIELD(jnp.asarray(points))).max()) < 1.0  # rippled, by under 1 mm
     assert constraints.minimum_feature(field, CONFIG) >= 8.0
     assert float(constraints.feature_penalty(field, CONFIG)) == 0.0
+
+
+def test_the_stretch_limit_applies_to_the_part_the_design_can_change():
+    """Tets within the mounting zone of a face are left out: the strain at the rim of a bonded
+    face is singular, the same in every design, and its mesh value has no limit under refinement."""
+    rest = np.array([[0.0, 0, 2], [1, 0, 2], [0, 1, 2], [0, 0, 3],      # near the fixed face
+                     [0.0, 0, 40], [1, 0, 40], [0, 1, 40], [0, 0, 41],  # mid-length
+                     [0.0, 0, 77], [1, 0, 77], [0, 1, 77], [0, 0, 78]])  # near the driven face
+    tets = np.arange(12).reshape(3, 4)
+    keep = constraints.designable_tets(CONFIG, rest, tets)
+    assert keep.tolist() == [False, True, False]
+    stretched = rest.copy()
+    stretched[:4] = rest[:4] * np.array([2.0, 1.0, 1.0])  # the tet by the fixed face doubled in x
+    stretched[4:8] = rest[4:8] * np.array([1.2, 1.0, 1.0])
+    assert constraints.max_principal_stretch(rest, tets, stretched[None]) == pytest.approx(2.0)
+    assert constraints.max_principal_stretch(rest, tets[keep], stretched[None]) == pytest.approx(1.2)

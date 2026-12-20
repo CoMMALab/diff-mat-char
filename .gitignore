@@ -253,3 +253,6 @@ assets/schumacher/strip_h0.*.msh
 # the figure and its data lives in docs/figures.
 runs/
 !docs/figures/*.png
+
+# Saved designs are small and the demos need them.
+!assets/designs/*.npz

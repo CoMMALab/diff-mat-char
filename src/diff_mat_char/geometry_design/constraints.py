@@ -11,8 +11,8 @@ tests use analytic ones to build shapes that break each rule on purpose.
 | Volume within a band of the bar's | ``volume_fraction`` | ``volume_penalty`` |
 | Minimum feature size | ``minimum_feature`` | ``feature_penalty`` |
 | One connected body joining the faces | ``connected_bodies`` | no (topology) |
-| Largest principal stretch | ``max_principal_stretch`` | no (needs a rollout) |
-| Wrench and motion limits | ``experiment_design.optimize`` | no (needs a rollout) |
+| Largest principal stretch, designable part | ``trajectory_stretch`` | ``stretch_cost`` (in the shape gradient) |
+| Wrench and motion limits | ``experiment_design.optimize`` | ``wrench_limit_cost`` (in the shape gradient) |
 | Field close to a distance field | ``sdf.eikonal_loss`` | the same |
 
 ``check_geometry`` runs the mesh-free ones and returns a ``GeometryReport``; ``geometry_penalty``
@@ -230,8 +230,23 @@ def connected_bodies(field: Field, config: sdf.SDFConfig, spacing: float = 1.0) 
 
 # ---- mechanics (need a rollout) -----------------------------------------------------------
 
+def designable_tets(config: sdf.SDFConfig, rest_positions: np.ndarray, tets: np.ndarray) -> np.ndarray:
+    """Which tets lie in the part of the specimen the design can change: centroid further than
+    the mounting zone from both mounting faces. Boolean, one per tet.
+
+    The stretch limit is applied there. At the rim of a bonded face the strain of this model is
+    singular: the largest stretch over *all* tets is set by the corner tets and grows without
+    bound as the mesh is refined (the bar under the optimized trajectory: 1.38, 1.47, 1.53 at
+    5, 2.5 and 1.6 mm), while over the designable part it converges (1.38, 1.35, 1.36). The
+    mounting zones are the same in every design, so they do not distinguish designs either.
+    """
+    z = np.asarray(rest_positions)[np.asarray(tets), 2].mean(axis=1)
+    return (z > config.mount_zone) & (z < config.length - config.mount_zone)
+
+
 def max_principal_stretch(rest_positions: np.ndarray, tets: np.ndarray, positions: np.ndarray) -> float:
-    """Largest principal stretch of any tet over deformed configurations ``positions`` ``(K, V, 3)``."""
+    """Largest principal stretch of any of ``tets`` over deformed configurations ``positions``
+    ``(K, V, 3)``. Pass the tets the limit applies to (see ``designable_tets``)."""
     rest = rest_positions[tets]
     rest_edges = np.swapaxes(rest[:, 1:] - rest[:, :1], 1, 2)  # columns are edge vectors
     inverse = np.linalg.inv(rest_edges)
@@ -312,15 +327,19 @@ def geometry_penalty(config: sdf.SDFConfig, params, limits: Limits = LIMITS, *, 
             + eikonal_weight * sdf.eikonal_loss(config, params, sdf.sample_envelope(config, key, 2000)))
 
 
-def trajectory_stretch(specimen, spline, solver=None) -> float:
-    """Largest principal stretch anywhere in the specimen along a trajectory (one rollout)."""
+def trajectory_stretch(specimen, spline, solver=None, config: sdf.SDFConfig | None = None) -> float:
+    """Largest principal stretch along a trajectory (one rollout): over the designable part of
+    the specimen when ``config`` is given (``designable_tets``), else over every tet."""
     from diff_mat_char.experiment_design import rollout
 
     problem = specimen.problem
     rest = specimen.rest_positions
+    tets = np.asarray(problem.mesh.tets)
+    if config is not None:
+        tets = tets[designable_tets(config, rest, tets)]
     targets = spline.targets(rest[specimen.moving_vertices], specimen.moving_center, float(problem.solver.dt))
     run = rollout.roll_out(specimen, targets, solver)
-    return max_principal_stretch(rest, np.asarray(problem.mesh.tets), run.positions)
+    return max_principal_stretch(rest, tets, run.positions)
 
 
 # ---- the mechanical limits as costs, for ``information_gradient`` -------------------------

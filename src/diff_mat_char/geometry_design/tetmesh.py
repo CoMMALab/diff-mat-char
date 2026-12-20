@@ -127,9 +127,9 @@ class GeometrySpecimen:
         return np.asarray(self.specimen.problem.mesh.tets)
 
 
-def snap_to_edges(config: sdf.SDFConfig, params, points, tets, nodes, reach: float) -> int:
+def snap_to_edges(config: sdf.SDFConfig, params, points, tets, nodes, reach: float) -> tuple[int, int]:
     """Put boundary ``nodes`` that lie within ``reach`` mm of one of the specimen's four long
-    sharp edges onto that edge, in place in ``points``. Returns how many were moved.
+    sharp edges onto that edge, in place in ``points``. Returns ``(moved, refused)``.
 
     The bar's distance field is kinked on the planes that bisect its long edges, so inside the
     original bar the specimen's surface has a sharp edge wherever it crosses such a plane. A
@@ -138,16 +138,19 @@ def snap_to_edges(config: sdf.SDFConfig, params, points, tets, nodes, reach: flo
     once the neighbouring face has moved inwards past it that line no longer meets the surface.
     On the edge itself a node is safe, because there it slides within the bisecting plane.
 
-    A move that would shrink any tetrahedron to under a fifth of its volume is not made.
+    A move that would shrink any tetrahedron to under a fifth of its volume is not made: such a
+    node stays where it is (and may stop the mesh following the field sooner; the optimizer
+    remeshes when that happens). The count of moves made is returned; ``refused`` in the
+    returned pair is how many were not.
     """
     nodes = np.asarray(nodes)
     start = points[nodes]
     offset = start[:, :2] - config.center[:2]
     sign = np.where(offset >= 0.0, 1.0, -1.0)
     q = np.abs(offset) - config.half_extents[:2]
-    near = (np.abs(q[:, 0] - q[:, 1]) < reach) & (np.abs(q[:, 0] - q[:, 1]) > 0.0) & (q.max(axis=1) < 1.0e-6)
+    near = (np.abs(q[:, 0] - q[:, 1]) < reach) & (np.abs(q[:, 0] - q[:, 1]) > 1.0e-7) & (q.max(axis=1) < 1.0e-6)  # 1e-7: already on it (mesh_motion)
     if not near.any():
-        return 0
+        return 0, 0
     rows = np.flatnonzero(near)
     moved = start[rows].copy()
     middle = 0.5 * (q[rows, 0] + q[rows, 1])
@@ -161,18 +164,23 @@ def snap_to_edges(config: sdf.SDFConfig, params, points, tets, nodes, reach: flo
         in_plane /= np.linalg.norm(in_plane, axis=1, keepdims=True)
         moved -= (value / np.sum(gradient * in_plane, axis=1))[:, None] * in_plane
     landed = np.abs(np.asarray(sdf.phi(config, params, jnp.asarray(moved)))) < 1.0e-9
+    candidates = int(rows.size)
     rows, moved = rows[landed], moved[landed]
     before = tet_volumes(points, tets)
-    for _ in range(10):
+    while rows.size:
         trial = points.copy()
         trial[nodes[rows]] = moved
         squashed = tet_volumes(trial, tets) < 0.2 * before
         if not squashed.any():
             points[:] = trial
-            return int(rows.size)
-        keep = ~np.isin(nodes[rows], np.unique(tets[squashed]))
+            break
+        # Give up the one move, among those touching a squashed tet, that goes furthest.
+        involved = np.flatnonzero(np.isin(nodes[rows], np.unique(tets[squashed])))
+        distance = np.linalg.norm(moved[involved] - start[rows[involved]], axis=1)
+        keep = np.ones(rows.size, dtype=bool)
+        keep[involved[np.argmax(distance)]] = False
         rows, moved = rows[keep], moved[keep]
-    return 0
+    return int(rows.size), candidates - int(rows.size)
 
 
 def specimen_from_mesh(config: sdf.SDFConfig, params, points, tets, *, tolerance: float, edge_reach: float = 0.0,
