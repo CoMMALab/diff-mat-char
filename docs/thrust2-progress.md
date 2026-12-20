@@ -13,8 +13,8 @@ record, whose "must know" notes still apply: `docs/thrust1-progress.md`. This re
 | 2 | Geometry to simulation (dual contouring, fTetWild, Specimen) | **done** (`d8ca9c6`) |
 | 3 | Mesh motion (boundary on the level set, harmonic extension) | **done** (`f885bd2`) |
 | 4 | Reference-geometry derivative of the wrench, in diff-vbd | **done** (`bd6b334`, diff-vbd `8d70ea9`) |
-| 5 | Gradient of the information objective (mixed adjoint) | next |
-| 6 | Constraints | |
+| 5 | Gradient of the information objective (mixed adjoint) | **done** (`0a73f70`, diff-vbd `d7710a9`) |
+| 6 | Constraints | next |
 | 7 | Geometry optimization under a fixed trajectory | |
 | 8 | Joint co-design | |
 | 9 | Demo | |
@@ -78,20 +78,20 @@ record, whose "must know" notes still apply: `docs/thrust1-progress.md`. This re
 - `shape_sensitivity.wrench_shape_tangent(specimen, spline, d_rest) -> (W, dW)`: forward
   mode, one direction, 6.4 s for 60 steps on the 5 mm beam. It is the reference for step 5.
   `Specimen.with_rest_positions(points)` reassembles a specimen on moved nodes.
-- **Plan for step 5 (not started; a sketch to check, not a decision).** Per step k the
-  forward pass computes `x_k` from `g_free(x_k; x_{k-1}, v_{k-1}, X) = 0` and, for each
-  material parameter j, `Z_kj` from the tangent equation `[Dg . (Z_kj, e_j, Z_{k-1,j},
-  V_{k-1,j})]_free = 0`, and the reaction tangent `rho_kj = Dg . (...)` at all vertices. The
-  objective's cotangent on the sensitivities is `2 Sigma^-1 S_k I^-1`, which the linear map
-  `to_sensor_frame` pulls back to cotangents on `rho_kj`. A reverse sweep over the steps then
-  needs, per step: the VJP of `rho` (a JAX reverse-over-forward of the potential's gradient),
-  one adjoint solve with `H_k` per parameter for the `Z` equation, the VJP of that equation
-  with respect to `x_k` (a third derivative of the energy, again by JAX), one more adjoint
-  solve with `H_k` for the `x` equation, and the VJPs of `g` with respect to `X`, `x_{k-1}`,
-  `v_{k-1}`. So three linear solves per step for two parameters, on top of the forward
-  pass, and every `x_k`, `Z_kj` kept in memory. `H_k` should be re-linearized in the reverse
-  sweep, not stored: a linearization is about 20 MB at 2.5 mm and there are 100 steps. The
-  pieces that need the solver's operator belong in diff-vbd.
+- **The gradient.** `information_gradient.log_det_field_gradient(motion, params, specimen,
+  spline) -> (ShapeGradient, weights_gradient)`; `log_det_shape_gradient(specimen, spline)`
+  for the nodal gradient alone. `ShapeGradient` has `log_det`, `information`, `wrenches`,
+  `jacobian`, `rest_gradient (V, 3)`, timings. Cost for 100 steps once compiled: about 5 s
+  on the 5 mm mesh (3.1 forward, 1.7 reverse), about 16 s at 2.5 mm, about 17 s at 1.6 mm.
+  The first call of a session adds several seconds of compilation.
+- **Unconstrained ascent just fattens the specimen.** Three ascent steps raised log det from
+  26.31 to 26.63 while the volume grew from 31,381 to 33,444 mm^3: a stiffer bar gives larger
+  wrenches against the same noise. So in step 7 the volume cap and the wrench limits will be
+  the active constraints, and they must be in the objective from the first iteration, not
+  bolted on. Whatever is interesting about the shape will only show with them active.
+- **Do not run a GPU job while `tools/newton_mk_gpu_check.sh` is running.** It rebuilds the
+  CUDA libraries, and for the seconds that takes every other process fails with
+  `NewtonMkLibraryError: no CUDA libraries`.
 - **Never size a step from the derivative.** The field is far from linear in its weights: a
   step predicted to move the boundary half a mesh size moved it tens of millimetres along
   some directions. Use `largest_step`, which measures the travel. Policy the tests assume:
@@ -257,3 +257,50 @@ record, whose "must know" notes still apply: `docs/thrust1-progress.md`. This re
   GPU: 408 passed, 1 xfailed, 1 failed; the failure is the known `test_static` bit-identity
   test (see Thrust 1's record). This repo's fast tests: 78 passed.
 - Tests here: `tests/test_geometry_design_shape_sensitivity.py` (3 pass; one needs the GPU).
+
+## Step 5: gradient of the information objective (done)
+
+- diff-vbd `d7710a9`: `StepLinearization.pull(directions, position_bar=, velocity_bar=,
+  direction_bars=)` with `TangentDirection`, `TangentCotangent`, `StepPullback`. Per step: for
+  each tangent, a Hessian-vector product, one adjoint solve, and one reverse pass through the
+  forward tangent of the potential's gradient (third derivatives of the energy, by JAX); then
+  one adjoint solve for the state and one reverse pass through the gradient. Prescribed
+  components are constants.
+- This repo: `geometry_design/information_gradient.py`; `observations.to_sensor_frame_transpose`.
+  Forward: one rollout with both material tangents, every step's state, result and tangents
+  kept. Seed: `2 Sigma^-1 S_k I^-1` pulled back to the reactions on the driven face. Reverse:
+  re-linearize each step and `pull`. The rollout starts at rest, so the cotangent left on the
+  first step's starting position is added to the rest-position gradient.
+- Check, per step, in diff-vbd: a moving clamped beam under gravity, two tangents with random
+  previous-state inputs, a random linear functional of the step's state and the tangents'
+  position, velocity and clamp reaction. Against central differences of the whole computation:
+  previous position 9e-11, previous velocity 5.5e-9, rest positions 7.5e-10, tangents' inputs
+  7e-12 to 8e-9. With no tangents: equal to `gradient.py`'s adjoint to 3e-16.
+- Check (a), gradient against finite differences of log det along five random field
+  directions, at a field 0.25 mm off the bar, 5 mm mesh, gravity on. Each direction scaled to
+  1 mm of nodal motion per unit; finite-difference steps 1e-2, 3e-3, 1e-3:
+
+  | Direction | Adjoint | Finite differences | Error at 1e-3 |
+  |---|---|---|---|
+  | 10 steps, seed 7 | -0.132651 | -0.132406, -0.132629, -0.132649 | 1.9e-5 |
+  | 10 steps, seed 8 | +0.595051 | +0.595050, +0.595051, +0.595051 | 9e-9 |
+  | 10 steps, seed 9 | -0.351425 | -0.351488, -0.351431, -0.351426 | 1.8e-6 |
+  | 10 steps, seed 10 | -0.454664 | -0.454665, -0.454664, -0.454664 | 1e-7 |
+  | 10 steps, seed 11 | -0.325775 | -0.325732, -0.325771, -0.325775 | 1.2e-6 |
+  | 100 steps, seed 7 | -0.100879 | -0.100641, -0.100857, -0.100876 | 2.3e-5 |
+  | 100 steps, seed 8 | +0.567272 | +0.567270, +0.567272, +0.567272 | 2e-8 |
+  | 100 steps, seed 9 | -0.342685 | -0.342743, -0.342690, -0.342686 | 1.7e-6 |
+  | 100 steps, seed 10 | -0.426196 | -0.426197, -0.426196, -0.426196 | 4e-8 |
+  | 100 steps, seed 11 | -0.305749 | -0.305715, -0.305746, -0.305749 | 1.1e-6 |
+
+  The finite differences converge onto the adjoint value as their step shrinks.
+- Check (b), two mesh resolutions, 100 steps, the same five directions: 2.5 mm gives -0.0883,
+  +0.5231, -0.3231, -0.3896, -0.2857 against the 5 mm values above. Same sign every time;
+  ratios 0.88 to 0.94. (On the 2.5 mm mesh the gradient also matches its own finite
+  differences to 2.4e-5.)
+- Check, plain gradient ascent, three updates of at most 0.4 mm of boundary motion: log det
+  26.310, 26.420, 26.529, 26.634. Monotone.
+- Check, suites: `tools/newton_mk_gpu_check.sh` 64 passed; diff-vbd full suite 408 passed, 1
+  xfailed, 1 failed (the known `test_static` test); this repo's fast tests 83 passed.
+- Tests here: `tests/test_geometry_design_information_gradient.py` (5 pass, 3 min; four need
+  the GPU).
