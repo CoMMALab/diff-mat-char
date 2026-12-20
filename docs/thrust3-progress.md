@@ -13,7 +13,9 @@ control is tuned until an earlier result survives it.
 
 | # | Step | State |
 |---|------|-------|
-| 1 | Locking-resistant discretization | **blocked: the user must choose** (see the question below) |
+| 1a | Quadratic tets, JAX form, and the locking benchmark | **done** (diff-vbd `6a610ce`) |
+| 1b | Quadratic tets in the megakernel (step, assembly, coarse space, linear solves) | next |
+| 1c | Tangent, pull and rest-position derivative on quadratic tets; suites off and on | |
 | 2 | Convergence of the information itself | |
 | 3 | Gradient against independent remeshing | |
 | 4 | Validation meshes inside the optimizer | |
@@ -28,7 +30,11 @@ control is tuned until an earlier result survives it.
 Branch `thrust3-objective`, cut from `thrust2-geometry` at `52c23a3`. Submodule on
 `experiment-design` at `18b1693`.
 
-## Question for the user (step 1): which discretization, and where it lives
+## Decision (step 1): the user chose option A, quadratic tets in the megakernel
+
+Answered with "A." after the options below were laid out. The table is kept for the record.
+
+## The options that were laid out (step 1)
 
 **What diff-vbd offers today: linear tetrahedra and nothing else.** No other element type, no
 quadrature option, no mixed or averaged-pressure formulation, in the megakernel or in the
@@ -67,17 +73,6 @@ every candidate:
 | **D. A second solver, outside the megakernel**: the new discretization (A or B) written in JAX, solved by Newton with a sparse direct or matrix-free solve; tangent and pull by AD with the same solves | New code in diff-vbd beside newton_mk; the megakernel untouched and still the default. | Yes, by construction (AD of one energy). | No kernel work and the least risk of a subtle kernel bug. Slower: not measured, my estimate is 5 to 10 times per rollout at 2.5 mm. It also departs from "rollouts through newton_mk", which Thrusts 1 and 2 fixed. Could be used only to *evaluate* designs (steps 2, 7 to 9) with optimization staying on the megakernel, or for everything. |
 | **E. No new element**: keep linear tets and establish convergence by refinement and extrapolation alone | Nothing in the solver. | Yes. | Cheapest. Does not do what step 1 asks, and Thrust 2's numbers (still falling by 0.5 from 2.5 to 1.6 mm) suggest it will not converge at sizes that fit in memory and time. |
 
-**My recommendation, for what it is worth:** prototype B and A in JAX on a small static
-locking benchmark first (option D's code, a day's work, no kernel change), so the choice of
-formulation is made on measured displacement convergence at nu = 0.45, 0.49 and 0.499, and
-only then decide whether to port the winner into the megakernel (fast, large job) or to run
-the rest of this thrust on the JAX solver (slow, small job). I have not started either: the
-prompt says to stop here.
-
-**What I need from you:** which option (A, B, D with A or B inside it, E, or the prototype
-first), and, if D, whether the slower solver may carry the optimization runs of step 7 or
-only the evaluations.
-
 ## Assumptions carried over from Thrust 2 (still unconfirmed)
 
 See "Assumptions" and "Open questions" in `docs/thrust2-progress.md`: the constraint values
@@ -88,10 +83,52 @@ replace or measure several of them.
 
 ## What the next iteration must know
 
+- **Step 1b, the plan, from reading the kernels.** The megakernel touches the element in few
+  places, so this is a contained addition, not a rewrite of `step.cu`:
+  - `step.cu`: `tet_store` (per-tet state into `a.ts`, stride `a.tstride`), `tet_row` (one
+    call per row `r` over `12 * nt`: the gradient entry, then that row's blocks summed into the
+    block-sparse values through `a.slots[16 e + 4 u + v]`), the elastic part of `energy_phase`,
+    and the sizes (`a.nt = tets / 4`, the `slots` length check `16 * nt`, `items`, the `ts`
+    buffer). Add a nodes-per-element count and quadratic versions of the three functions; do
+    not edit the linear ones (the default must stay bit for bit).
+  - Quadratic state per element: for each of 4 quadrature points F (9), cof F (9) and the
+    scalars s_dev, s_vol, s_ff, lam' (the same ones `tet_row` reads), plus the 4 barycentric
+    gradients (12) and the volume. A row is (node u of 10, component i): its `q[b][j]` per
+    quadrature point is `tet_row`'s formula with the point's shape gradient
+    `W_q[u] = sum_k dN_u/dL_k(q) grad L_k`, contracted with `W_q[v]` for the 10 nodes v and
+    summed over the points with weight 1/4. Stable Neo-Hookean only at first; other laws
+    should be refused for quadratic meshes, not silently wrong.
+  - Inside the megakernel the CG works on the assembled block-sparse values and does not see
+    elements. The stand-alone entry points do: `pcgb.cu` / `pcgs.cu` (`PcgBsr`) and
+    `galerkin.cu` sum tet blocks `(T, 4, 4, 3, 3)` through `slots (T, 16)`; their loops run
+    over `16 * nt` and derive `nt` as `tets / 4`. Generalize by the number of nodes per element.
+  - `coarse.bsr_pattern` builds the pattern and `slots` on the host: generalize to n nodes.
+  - `kernels.elastic_blocks` (CUDA, linear tets) feeds `coarse.hessian_blocks`, used by the
+    coarse rebuild and by `linearization` (so by tangent and pull). For quadratic meshes the
+    element blocks can come from JAX (`vmap(jax.hessian(tet10_energy))`, masked like the
+    kernel's): it is not on the per-iteration path.
+  - Host side: `problem_builder._validate_mesh`, `topology` (incidence, colouring, surface),
+    `detector`, `kernel.make_step` assume four columns in places. Contact is off in every
+    problem of these thrusts; quadratic meshes should refuse contact rather than guess a
+    surface.
+  - `gradient.py`, `tangent.py`, `reactions.py` take the JAX potential, which already
+    dispatches on the column count, and `build_lumped_masses` already handles ten columns.
+  - Checks to write for 1b: kernel element blocks and gradient against `jax.hessian` /
+    `jax.grad` of `tet10_energy`; a megakernel step on a quadratic mesh against
+    `reference.reference_step` (plain JAX); the existing suites unchanged with linear tets.
+- **Quadratic element, as implemented (1a).** Ten columns of connectivity select it: corners
+  0 to 3, then mid-edge nodes in `kinematics.TET10_EDGES` order (01, 12, 02, 03, 13, 23).
+  Subparametric: the rest geometry is the straight-edged tet of the corners, so mid-edge
+  *rest* positions never enter the energy, and a rest-position derivative is a derivative in
+  the corners. For shape optimization that means `mesh_motion` moves corners and mid-edge
+  nodes follow as midpoints (boundary mid-edge nodes then sit on chords, not on the level
+  set: the same flat-facet geometry as with linear tets). Four-point quadrature (degree 2).
+  Lumped mass by HRZ: 1/36 of the element on each corner, 4/27 on each mid-edge node
+  (row-sum lumping gives corners a negative mass). `topology.quadratic_mesh(points, tets)`
+  converts a linear mesh; `validation/locking.py` has the benchmark.
+
 - Read first, once: "Open questions", "What the next iteration must know" and "Summary of
   Thrust 2" in `docs/thrust2-progress.md`.
-- Nothing has been changed in either repository in this thrust except this file. Step 1's
-  survey read the kernels; it did not edit them.
 - The stencil measurements in the table above came from Thrust 1's gmsh bar meshes
   (`specimen.load_beam(5.0 | 2.5 | 1.6)`): 450 / 2257 / 7081 vertices, 1433 / 9366 / 33414
   tets, 12.7 / 16.6 / 18.9 tets per vertex.
@@ -99,3 +136,42 @@ replace or measure several of them.
   several fresh meshes with the standard deviation stated; no test threshold is set before
   the quantity it bounds has been measured; never run a GPU job beside
   `tools/newton_mk_gpu_check.sh`; background jobs need `PYTHONUNBUFFERED=1`.
+
+## Step 1a: quadratic tets in JAX, and the locking benchmark (done)
+
+diff-vbd `6a610ce` (branch `experiment-design`): `solver/kinematics.py`, `materials.py`
+(`tet10_energy`), `potential.py` (dispatch on the column count), `setup/topology.py`
+(`quadratic_mesh`, HRZ masses), `validation/locking.py`, `tests/test_quadratic_tets.py`.
+Linear tets take the same code path as before.
+
+- Element checks (15 tests, CPU, 16 s): shape functions are 1 at their node and 0 at the
+  others; derivatives against finite differences; the quadrature integrates quadratics
+  exactly; an affine map gives its gradient at every quadrature point (1e-13); a quadratic
+  displacement field is reproduced exactly; under an affine map the energy equals the linear
+  tet's (1e-13 relative); rest and rigid motion cost nothing; masses positive and summing to
+  the volume. The consistent-mass diagonal (1/70, 8/105) and the negative row-sum corner mass
+  (-1/20) were confirmed by an 8 x 8 x 8 Gauss rule before being relied on.
+- **Locking benchmark**: a clamped 10 x 1 x 1 bar under transverse body force, linearized
+  static solve at the rest state, Kuhn-split meshes. Tip deflection over that of the
+  quadratic element at 19440 unknowns (itself 0.9997 / 0.984 / 0.975 / 0.970 of
+  Euler-Bernoulli at nu = 0.3 / 0.45 / 0.49 / 0.499):
+
+  | Element, unknowns | nu = 0.3 | 0.45 | 0.49 | 0.499 |
+  |---|---|---|---|---|
+  | Linear, 120 | 0.224 | 0.114 | 0.040 | 0.016 |
+  | Linear, 540 | 0.509 | 0.306 | 0.110 | 0.025 |
+  | Linear, 3000 | 0.794 | 0.610 | 0.297 | 0.058 |
+  | Linear, 19440 | 0.937 | 0.853 | 0.596 | 0.163 |
+  | Quadratic, 270 | 0.954 | 0.835 | 0.712 | 0.652 |
+  | Quadratic, 540 | 0.979 | 0.929 | 0.884 | 0.865 |
+  | Quadratic, 3000 | 0.996 | 0.986 | 0.975 | 0.967 |
+
+  The linear element visibly locks (at 19440 unknowns it still has 85% of the deflection at
+  nu = 0.45 and 16% at 0.499); the quadratic one converges at every Poisson ratio, more
+  slowly as nu rises (at 3000 unknowns: 0.4% short at 0.3, 3.3% short at 0.499). Caveat: the
+  reference is the same element on a finer mesh, so the last column's reference may itself
+  be a percent or two short.
+- This is the discretization only. Step 1's check also needs the megakernel and its
+  derivatives on the new element (1b, 1c).
+- diff-vbd suite: 451 passed, 1 xfailed, 1 failed (the known `test_static` bit-identity
+  test). The GPU check was not run: nothing under `newton_mk` changed.
