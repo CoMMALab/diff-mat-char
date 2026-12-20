@@ -14,8 +14,8 @@ record, whose "must know" notes still apply: `docs/thrust1-progress.md`. This re
 | 3 | Mesh motion (boundary on the level set, harmonic extension) | **done** (`f885bd2`) |
 | 4 | Reference-geometry derivative of the wrench, in diff-vbd | **done** (`bd6b334`, diff-vbd `8d70ea9`) |
 | 5 | Gradient of the information objective (mixed adjoint) | **done** (`0a73f70`, diff-vbd `d7710a9`) |
-| 6 | Constraints | next |
-| 7 | Geometry optimization under a fixed trajectory | |
+| 6 | Constraints | **done** (`9885eb3`) |
+| 7 | Geometry optimization under a fixed trajectory | next |
 | 8 | Joint co-design | |
 | 9 | Demo | |
 
@@ -117,6 +117,21 @@ record, whose "must know" notes still apply: `docs/thrust1-progress.md`. This re
   sensor noise), and those carry spurious information: the axial pull's log det is inflated
   by 2 to 4 on coarse meshes.
 - Commit rule that was learned the hard way: run tests, read the result, commit separately.
+
+- **Constraints (step 6)** live in `geometry_design/constraints.py`. `check_geometry(field,
+  config).violations()` is the hard, mesh-free check (empty list = valid); run it on every
+  candidate and on the final design. `geometry_penalty(config, params, probes=...)` is what
+  the optimizer adds to its objective; `probes` must come from `feature_probes(field, config)`
+  computed **outside** `jax.grad` (it finds the surface numerically) and refreshed every few
+  updates. The stretch and wrench/motion limits need a rollout: `trajectory_stretch(specimen,
+  spline)` and `optimize.DesignProblem(...).evaluate(control).feasible`.
+- **The optimized trajectory already uses the rig fully**: on the bar its largest limit use is
+  1.000 and its largest stretch is 1.377 (5 mm mesh; limit 1.5). A changed geometry can push
+  either over. Step 7 must check both on every accepted update, not only at the end, and
+  finer meshes resolve higher local stretch.
+- The connectivity check is a hard check only (voxels at 1 mm, face-connected). Nothing
+  differentiable stops the optimizer from pinching the body off; the feature penalty is what
+  keeps walls from thinning towards that.
 
 ## Step 1: neural geometry (done)
 
@@ -304,3 +319,50 @@ record, whose "must know" notes still apply: `docs/thrust1-progress.md`. This re
   xfailed, 1 failed (the known `test_static` test); this repo's fast tests 83 passed.
 - Tests here: `tests/test_geometry_design_information_gradient.py` (5 pass, 3 min; four need
   the GPU).
+
+## Step 6: constraints (done)
+
+- `src/diff_mat_char/geometry_design/constraints.py`, commit `9885eb3`. Every geometric check
+  takes a *field* (points to values, negative inside), so the tests can use analytic shapes.
+
+  | Rule | Hard check | Differentiable penalty |
+  |---|---|---|
+  | Mounting interfaces unchanged | `mounts_unchanged` (0 by construction for the neural field) | not needed (the mask) |
+  | Inside the 30 x 30 mm envelope | `envelope_margin` (field on and just past the lateral faces) | `envelope_penalty` (0.5 mm clearance) |
+  | Volume 70% to 110% of the bar's | `volume_fraction` | `volume_penalty` |
+  | Minimum feature 4 mm | `minimum_feature` (walk inwards from the surface along the normal) | `feature_penalty` at `feature_probes` |
+  | One body joining the faces | `connected_bodies` (1 mm voxels) | none |
+  | Largest principal stretch 1.5 | `max_principal_stretch`, `trajectory_stretch` | none (needs a rollout) |
+  | Wrench and motion limits | `optimize.Evaluation.feasible` (Thrust 1) | none (needs a rollout) |
+  | Close to a distance field | `eikonal_error` (limit 0.1, my choice) | `sdf.eikonal_loss` |
+
+- Check, the bar satisfies everything: no violations; mount change 0; envelope margin 5.00 mm;
+  volume 99.9%; thinnest feature at least 8 mm (the probe's reach); 1 body joining both
+  faces; Eikonal error 0.005. On the three committed trajectories (5 mm mesh) the bar is
+  inside the rig limits and under the stretch limit: axial pull 1.043 (limit use 0.834), pull
+  with twist 1.083 (0.823), optimized 1.377 (1.000).
+- Check, every violation is detected, each on a shape built for it:
+
+  | Shape | Measured | Flagged as |
+  |---|---|---|
+  | Bar 32 mm wide | envelope margin -1.00 mm | envelope (also volume, mounts) |
+  | Bar 24 x 20 mm | volume 119.8% | volume |
+  | Bar 13 x 20 mm | volume 64.9% | volume |
+  | 3 mm slab across the middle 12 mm | thinnest feature 3.00 mm | feature (only) |
+  | Bar with a 4 mm gap at mid-length | 2 bodies, faces not joined | pieces (only) |
+  | Bar plus a loose 5 mm ball | 2 bodies | pieces |
+  | 3 x the bar's field | Eikonal error 3.73 | distance field |
+  | 1 mm shaved off one side, full length | mount change 1.0 mm | mounting |
+  | Synthetic 1.6 x stretch of two tets | 1.6 (1.0 under pure rotation) | stretch |
+  | 60 mm pull on the 5 mm beam | axial force over its limit, stretch over 1.5 | wrench and stretch |
+
+  Thresholds resolve what matters: a box 0.2 mm over the envelope is caught and one 0.2 mm
+  inside is not; walls of 3 and 5 mm measure 3 and 5 mm to within 0.25 mm.
+- Penalties: all zero on the bar; positive on the violating shapes; for neural fields made
+  too fat, too thin, too wide and thin-necked, one step down the gradient lowers the penalty
+  and moves the volume the right way.
+- One bug found by the tests and fixed before commit: the feature penalty located its surface
+  samples inside the differentiated function, which cannot be traced. Sampling is now a
+  separate, explicit step (`feature_probes`).
+- Tests: `tests/test_geometry_design_constraints.py` (17 pass, 2 min; two need the GPU).
+  Whole suite for both thrusts: 102 passed (17.5 min).
