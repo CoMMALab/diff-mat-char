@@ -67,6 +67,19 @@ class Specimen:
             self.problem.material, mu=jnp.asarray(mu, dtype), lam=jnp.asarray(lam, dtype))
         return dataclasses.replace(self, problem=dataclasses.replace(self.problem, material=material))
 
+    def with_rest_positions(self, points) -> "Specimen":
+        """The same specimen (connectivity, held regions, material, time step, gravity) with its
+        undeformed nodes at ``points``: reassembled, so masses and everything derived follow."""
+        problem = self.problem
+        material = problem.material
+        rebuilt = assemble_specimen(
+            points, problem.mesh.tets, self.base_vertices, self.moving_vertices,
+            mu=float(material.mu), lam=float(material.lam), density=float(material.density),
+            dt=float(problem.solver.dt), gravity=np.asarray(problem.solver.external_acceleration)[0])
+        import dataclasses
+
+        return dataclasses.replace(rebuilt, moving_center=self.moving_center)
+
 
 def assemble_specimen(
     rest,
