@@ -31,10 +31,16 @@ class Rollout(NamedTuple):
 #: 1.6 mm beam: at 1e-10 the reaction force agrees with the rounding-floor solve to 1e-13
 #: relative, in 3.4 Newton passes a step instead of 5.2.
 STOP_ABSOLUTE = 1.0e-10
+#: Relative stop tolerance, tighter than the solver's default of 1e-6. In a fast motion the
+#: start residual is large, the relative test is the one that fires, and at 1e-6 two runs of
+#: the same rollout differ by 1e-8 in the wrench. At 1e-9 they differ by 1e-9, which is the
+#: floor: the residual itself does not go below about 1e-10 on these problems. That floor is
+#: what limits how small a finite-difference parameter step can be (``sensitivities``).
+STOP_RATIO = 1.0e-9
 
 
 def default_solver() -> NewtonMkSolver:
-    return NewtonMkSolver(NewtonMkOptions(stop_absolute=STOP_ABSOLUTE))
+    return NewtonMkSolver(NewtonMkOptions(stop_absolute=STOP_ABSOLUTE, stop_ratio=STOP_RATIO))
 
 
 def roll_out(specimen: Specimen, moving_positions, solver: NewtonMkSolver | None = None) -> Rollout:
