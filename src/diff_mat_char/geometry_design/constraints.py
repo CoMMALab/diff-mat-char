@@ -1,0 +1,297 @@
+"""What a specimen geometry has to satisfy, as hard checks and as differentiable penalties.
+
+Every geometric check works on a *field*: a function from points ``(N, 3)`` to values, negative
+inside the specimen, written in JAX. The neural field is one (``field_of(config, params)``); the
+tests use analytic ones to build shapes that break each rule on purpose.
+
+| Rule | Hard check | Differentiable |
+|---|---|---|
+| Mounting interfaces unchanged | ``mounts_unchanged`` | by construction (the mask) |
+| Inside the design envelope | ``envelope_margin`` | ``envelope_penalty`` |
+| Volume within a band of the bar's | ``volume_fraction`` | ``volume_penalty`` |
+| Minimum feature size | ``minimum_feature`` | ``feature_penalty`` |
+| One connected body joining the faces | ``connected_bodies`` | no (topology) |
+| Largest principal stretch | ``max_principal_stretch`` | no (needs a rollout) |
+| Wrench and motion limits | ``experiment_design.optimize`` | no (needs a rollout) |
+| Field close to a distance field | ``sdf.eikonal_loss`` | the same |
+
+``check_geometry`` runs the mesh-free ones and returns a ``GeometryReport``; ``geometry_penalty``
+is the sum an optimizer adds to its objective. The limits are in ``Limits``; they are assumptions
+recorded in ``docs/thrust2-progress.md``, not measured requirements.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Callable
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+from scipy import ndimage
+
+from diff_mat_char.geometry_design import sdf
+
+Field = Callable[[jnp.ndarray], jnp.ndarray]
+
+
+@dataclass(frozen=True)
+class Limits:
+    """Geometric and mechanical limits on a specimen. Lengths in mm."""
+
+    volume_low: float = 0.70  # of the bar's volume
+    volume_high: float = 1.10
+    minimum_feature: float = 4.0
+    max_stretch: float = 1.5
+    #: Largest mean of ``(|grad phi| - 1)^2`` near the surface: how far from a distance field.
+    eikonal: float = 0.1
+
+
+LIMITS = Limits()
+
+
+def field_of(config: sdf.SDFConfig, params) -> Field:
+    return lambda points: sdf.phi(config, params, points)
+
+
+def _grid(low, high, spacing: float) -> np.ndarray:
+    """Cell-centre points ``(nx, ny, nz, 3)`` of a regular grid over the box ``[low, high]``."""
+    counts = np.maximum(np.round((np.asarray(high) - np.asarray(low)) / spacing).astype(int), 1)
+    cell = (np.asarray(high) - np.asarray(low)) / counts
+    axes = [low[i] + cell[i] * (np.arange(counts[i]) + 0.5) for i in range(3)]
+    return np.stack(np.meshgrid(*axes, indexing="ij"), axis=-1)
+
+
+# ---- mounting interfaces ------------------------------------------------------------------
+
+def mounts_unchanged(field: Field, config: sdf.SDFConfig, samples: int = 4000, seed: int = 0) -> float:
+    """Largest difference between the field and the bar's within the two mounting zones. 0 = unchanged."""
+    rng = np.random.default_rng(seed)
+    low, high = config.envelope_bounds
+    worst = 0.0
+    for z_range in ((0.0, config.mount_zone), (config.length - config.mount_zone, config.length)):
+        points = rng.uniform(low - 2.0, high + 2.0, size=(samples, 3))
+        points[:, 2] = rng.uniform(*z_range, size=samples)
+        points = jnp.asarray(points)
+        worst = max(worst, float(jnp.abs(field(points) - sdf.box_sdf(config, points)).max()))
+    return worst
+
+
+# ---- envelope -----------------------------------------------------------------------------
+
+def _envelope_shell(config: sdf.SDFConfig, spacing: float) -> jnp.ndarray:
+    """Points on the four lateral faces of the envelope and one cell beyond them."""
+    half = 0.5 * config.envelope
+    points = []
+    z = np.arange(0.5 * spacing, config.length, spacing)
+    s = np.arange(-half - spacing, half + spacing + 1e-9, spacing)
+    for offset in (0.0, spacing):
+        for sign in (-1.0, 1.0):
+            a, b = np.meshgrid(s, z, indexing="ij")
+            fixed = np.full(a.shape, sign * (half + offset))
+            points.append(np.stack([fixed, a, b], axis=-1).reshape(-1, 3))
+            points.append(np.stack([a, fixed, b], axis=-1).reshape(-1, 3))
+    return jnp.asarray(np.concatenate(points))
+
+
+def envelope_margin(field: Field, config: sdf.SDFConfig, spacing: float = 1.0) -> float:
+    """Smallest field value on and just beyond the envelope's lateral faces. Negative = sticking out."""
+    return float(field(_envelope_shell(config, spacing)).min())
+
+
+def envelope_penalty(field: Field, config: sdf.SDFConfig, spacing: float = 1.5, clearance: float = 0.5):
+    """Mean squared shortfall of ``clearance`` mm between the surface and the envelope's lateral faces."""
+    return jnp.mean(jax.nn.relu(clearance - field(_envelope_shell(config, spacing))) ** 2)
+
+
+# ---- volume -------------------------------------------------------------------------------
+
+def field_volume(field: Field, config: sdf.SDFConfig, spacing: float = 0.5):
+    """Volume enclosed by the field inside the envelope, mm^3 (see ``sdf.volume``)."""
+    low, high = config.envelope_bounds
+    grid = _grid(low, high, spacing)
+    cell = float(np.prod((high - low) / np.array(grid.shape[:3])))
+    eps = 1.5 * spacing
+    t = jnp.clip(-field(jnp.asarray(grid.reshape(-1, 3))) / eps, -1.0, 1.0)
+    return jnp.sum(0.5 * (1.0 + t + jnp.sin(jnp.pi * t) / jnp.pi)) * cell
+
+
+def volume_fraction(field: Field, config: sdf.SDFConfig, spacing: float = 0.5) -> float:
+    """Volume as a fraction of the bar's."""
+    return float(field_volume(field, config, spacing)) / config.bar_volume
+
+
+def volume_penalty(field: Field, config: sdf.SDFConfig, limits: Limits = LIMITS, spacing: float = 1.0):
+    fraction = field_volume(field, config, spacing) / config.bar_volume
+    return jax.nn.relu(fraction - limits.volume_high) ** 2 + jax.nn.relu(limits.volume_low - fraction) ** 2
+
+
+# ---- minimum feature size -----------------------------------------------------------------
+
+def surface_samples(field: Field, config: sdf.SDFConfig, spacing: float = 2.0) -> tuple[np.ndarray, np.ndarray]:
+    """Points on the surface and their inward unit normals: grid nodes near it, put onto it."""
+    low, high = config.envelope_bounds
+    grid = _grid(low - spacing, high + spacing, spacing).reshape(-1, 3)
+    value_and_gradient = jax.jit(jax.vmap(jax.value_and_grad(lambda p: field(p[None])[0])))
+    values = np.asarray(field(jnp.asarray(grid)))
+    x = jnp.asarray(grid[np.abs(values) < spacing])
+    for _ in range(20):
+        value, gradient = value_and_gradient(x)
+        x = x - (value / jnp.maximum(jnp.sum(gradient * gradient, axis=1), 1e-12))[:, None] * gradient
+    value, gradient = value_and_gradient(x)
+    on_surface = np.asarray(jnp.abs(value) < 1.0e-6)
+    normals = -np.asarray(gradient / jnp.linalg.norm(gradient, axis=1, keepdims=True))
+    return np.asarray(x)[on_surface], normals[on_surface]
+
+
+def minimum_feature(field: Field, config: sdf.SDFConfig, reach: float = 8.0, spacing: float = 2.0,
+                    step: float = 0.25) -> float:
+    """Smallest thickness of the solid, mm, measured from the surface along the inward normal.
+
+    From every surface sample, walk inwards until the field turns positive again: that distance is
+    the local thickness. Returns the smallest, or ``reach`` if nothing is thinner than that.
+    """
+    points, normals = surface_samples(field, config, spacing)
+    depths = np.arange(step, reach + 1e-9, step)
+    probes = points[:, None, :] + depths[None, :, None] * normals[:, None, :]
+    values = np.asarray(field(jnp.asarray(probes.reshape(-1, 3)))).reshape(len(points), len(depths))
+    outside = values >= 0.0
+    first = np.where(outside.any(axis=1), depths[np.argmax(outside, axis=1)], reach)
+    return float(first.min())
+
+
+def feature_probes(field: Field, config: sdf.SDFConfig, limits: Limits = LIMITS, spacing: float = 2.5,
+                   step: float = 0.5) -> jnp.ndarray:
+    """Points up to the minimum feature size inside the surface, along its inward normals.
+
+    Not differentiable (it finds the surface numerically): compute it from concrete parameters,
+    outside any ``jax.grad``, and hand it to ``feature_penalty``.
+    """
+    points, normals = surface_samples(field, config, spacing)
+    depths = np.arange(step, limits.minimum_feature + 1e-9, step)
+    return jnp.asarray((points[:, None, :] + depths[None, :, None] * normals[:, None, :]).reshape(-1, 3))
+
+
+def feature_penalty(field: Field, config: sdf.SDFConfig, limits: Limits = LIMITS, probes=None):
+    """Mean squared amount by which the field fails to stay negative at ``probes``: points within
+    the minimum feature size of the surface, along the inward normal (``feature_probes``).
+
+    A wall thinner than the feature size shows as a probe at or beyond its far surface. The
+    probes are held fixed, so the gradient acts on the field there: it pushes the far wall away.
+    ``probes=None`` finds them from ``field``, which only works outside a ``jax.grad``.
+    """
+    probes = feature_probes(field, config, limits) if probes is None else probes
+    return jnp.mean(jax.nn.relu(field(probes) + 0.25) ** 2)
+
+
+# ---- topology -----------------------------------------------------------------------------
+
+def connected_bodies(field: Field, config: sdf.SDFConfig, spacing: float = 1.0) -> tuple[int, bool]:
+    """``(number of separate solid pieces, whether one piece touches both mounting faces)``.
+
+    On a voxel grid, face-connected. A valid specimen gives ``(1, True)``.
+    """
+    low, high = config.envelope_bounds
+    # Lateral padding so a piece outside the envelope is still seen; no padding along z, so the
+    # first and last slices of cell centres sit just inside the two mounting faces.
+    pad = np.array([spacing, spacing, 0.0])
+    grid = _grid(low - pad, high + pad, spacing)
+    inside = np.asarray(field(jnp.asarray(grid.reshape(-1, 3)))).reshape(grid.shape[:3]) < 0.0
+    labels, count = ndimage.label(inside)
+    bottom, top = set(np.unique(labels[:, :, 0])) - {0}, set(np.unique(labels[:, :, -1])) - {0}
+    return int(count), bool(bottom & top)
+
+
+# ---- mechanics (need a rollout) -----------------------------------------------------------
+
+def max_principal_stretch(rest_positions: np.ndarray, tets: np.ndarray, positions: np.ndarray) -> float:
+    """Largest principal stretch of any tet over deformed configurations ``positions`` ``(K, V, 3)``."""
+    rest = rest_positions[tets]
+    rest_edges = np.swapaxes(rest[:, 1:] - rest[:, :1], 1, 2)  # columns are edge vectors
+    inverse = np.linalg.inv(rest_edges)
+    worst = 0.0
+    for frame in np.asarray(positions).reshape(-1, *rest_positions.shape):
+        now = frame[tets]
+        gradient = np.swapaxes(now[:, 1:] - now[:, :1], 1, 2) @ inverse
+        worst = max(worst, float(np.linalg.svd(gradient, compute_uv=False)[:, 0].max()))
+    return worst
+
+
+# ---- everything mesh-free at once ---------------------------------------------------------
+
+@dataclass(frozen=True)
+class GeometryReport:
+    mount_change: float
+    envelope_margin: float
+    volume_fraction: float
+    minimum_feature: float
+    bodies: int
+    joins_faces: bool
+    eikonal: float
+
+    def violations(self, limits: Limits = LIMITS) -> list[str]:
+        """The rules this geometry breaks, in words. Empty for a valid one."""
+        out = []
+        if self.mount_change > 1.0e-9:
+            out.append(f"mounting interfaces changed (field differs from the bar's by {self.mount_change:.3g} mm there)")
+        if self.envelope_margin < 0.0:
+            out.append(f"outside the envelope (field is {self.envelope_margin:.3g} on its faces)")
+        if not limits.volume_low <= self.volume_fraction <= limits.volume_high:
+            out.append(f"volume {100 * self.volume_fraction:.1f}% of the bar's, outside "
+                       f"{100 * limits.volume_low:.0f}% to {100 * limits.volume_high:.0f}%")
+        if self.minimum_feature < limits.minimum_feature:
+            out.append(f"a feature {self.minimum_feature:.2f} mm thick, under {limits.minimum_feature:g} mm")
+        if self.bodies != 1 or not self.joins_faces:
+            out.append(f"{self.bodies} separate pieces" + ("" if self.joins_faces else ", none joining the two faces"))
+        if self.eikonal > limits.eikonal:
+            out.append(f"far from a distance field (Eikonal error {self.eikonal:.3g}, limit {limits.eikonal:g})")
+        return out
+
+
+def eikonal_error(field: Field, config: sdf.SDFConfig, spacing: float = 2.0, band: float = 3.0) -> float:
+    """Mean of ``(|grad phi| - 1)^2`` at grid points within ``band`` mm of the surface."""
+    low, high = config.envelope_bounds
+    grid = _grid(low, high, spacing).reshape(-1, 3)
+    near = jnp.asarray(grid[np.abs(np.asarray(field(jnp.asarray(grid)))) < band])
+    gradient = jax.vmap(jax.grad(lambda p: field(p[None])[0]))(near)
+    return float(jnp.mean((jnp.linalg.norm(gradient, axis=1) - 1.0) ** 2))
+
+
+def check_geometry(field: Field, config: sdf.SDFConfig) -> GeometryReport:
+    """Every mesh-free check of one geometry."""
+    bodies, joins = connected_bodies(field, config)
+    return GeometryReport(
+        mount_change=mounts_unchanged(field, config),
+        envelope_margin=envelope_margin(field, config),
+        volume_fraction=volume_fraction(field, config),
+        minimum_feature=minimum_feature(field, config),
+        bodies=bodies,
+        joins_faces=joins,
+        eikonal=eikonal_error(field, config),
+    )
+
+
+def geometry_penalty(config: sdf.SDFConfig, params, limits: Limits = LIMITS, *, eikonal_weight: float = 1.0,
+                     key=None, probes=None):
+    """The differentiable penalties of the neural field, summed: zero for a valid, well-behaved one.
+
+    Volume band, envelope and feature size, each a squared shortfall, plus the Eikonal
+    regularizer at random points of the envelope. To differentiate it, pass ``probes``
+    (``feature_probes`` of the current field, computed outside the gradient).
+    """
+    field = field_of(config, params)
+    key = jax.random.PRNGKey(0) if key is None else key
+    return (volume_penalty(field, config, limits) + envelope_penalty(field, config)
+            + feature_penalty(field, config, limits, probes)
+            + eikonal_weight * sdf.eikonal_loss(config, params, sdf.sample_envelope(config, key, 2000)))
+
+
+def trajectory_stretch(specimen, spline, solver=None) -> float:
+    """Largest principal stretch anywhere in the specimen along a trajectory (one rollout)."""
+    from diff_mat_char.experiment_design import rollout
+
+    problem = specimen.problem
+    rest = specimen.rest_positions
+    targets = spline.targets(rest[specimen.moving_vertices], specimen.moving_center, float(problem.solver.dt))
+    run = rollout.roll_out(specimen, targets, solver)
+    return max_principal_stretch(rest, np.asarray(problem.mesh.tets), run.positions)
