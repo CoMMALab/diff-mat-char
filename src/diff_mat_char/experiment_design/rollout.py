@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import dataclasses
 from typing import NamedTuple
 
 import jax.numpy as jnp
@@ -43,13 +42,17 @@ def default_solver() -> NewtonMkSolver:
     return NewtonMkSolver(NewtonMkOptions(stop_absolute=STOP_ABSOLUTE, stop_ratio=STOP_RATIO))
 
 
-def roll_out(specimen: Specimen, moving_positions, solver: NewtonMkSolver | None = None) -> Rollout:
+def roll_out(specimen: Specimen, moving_positions, solver: NewtonMkSolver | None = None, *,
+             observer=None) -> Rollout:
     """Step the specimen from rest while the driven face follows ``moving_positions``.
 
     ``moving_positions`` is ``(K, M, 3)``: the position of every driven vertex (rows ordered
     like ``specimen.moving_vertices``) at the end of each of the ``K`` steps. The boundary
     velocity of a step is the discrete one, ``(b_k - b_{k-1}) / h``, which is what the
     solver's own velocity update produces for the free vertices.
+
+    ``observer(solver, problem, state_before, result)`` is called after every step, with the
+    solver's ``StepResult``; it is how the tangent propagation rides along a rollout.
     """
     solver = default_solver() if solver is None else solver
     problem = specimen.problem
@@ -72,8 +75,10 @@ def roll_out(specimen: Specimen, moving_positions, solver: NewtonMkSolver | None
         velocity = np.zeros_like(rest)
         velocity[moving] = (step_positions - previous) / dt
         previous = step_positions
-        carry = dataclasses.replace(carry, fixed_targets=(jnp.asarray(target), jnp.asarray(velocity)))
-        result = solver.step(problem, state, carry)
+        result = solver.step(problem, state, carry, prescribed_position=jnp.asarray(target),
+                             prescribed_velocity=jnp.asarray(velocity))
+        if observer is not None:
+            observer(solver, problem, state, result)
         state, carry = result.state, result.carry
         positions.append(np.asarray(state.position))
         velocities.append(np.asarray(state.velocity))

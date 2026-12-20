@@ -72,3 +72,36 @@ def test_static_wrench_is_homogeneous_of_degree_one_in_the_moduli():
     np.testing.assert_allclose(
         result.jacobian @ result.parameters, result.wrenches, rtol=0, atol=1e-4 * np.abs(result.wrenches).max())
     np.testing.assert_allclose(result.parameters, specimen.lame_parameters(1.31, 0.45))
+
+
+@pytest.mark.cuda
+def test_tangent_sensitivities_match_the_finite_difference_reference():
+    """Dynamic six-DoF motion under gravity: the solver's tangent against central differences.
+
+    The reference is good to about 1e-4 entry by entry (see the convergence test); the two are
+    held to 2e-4 there and to 5e-5 in noise-weighted terms. Measured: 1e-5 and 4e-6.
+    """
+    beam = specimen.load_beam(5.0, dt=2.0e-3)
+    spline = PoseSpline(jnp.asarray(CONTROL), duration=0.12)
+    by_tangent = sens.tangent_sensitivities(beam, spline)
+    reference = sens.finite_difference_sensitivities(beam, spline)
+    assert by_tangent.jacobian.shape == reference.jacobian.shape == (60, 6, 2)
+    scale = np.abs(reference.jacobian).max(axis=0)
+    assert _entrywise_change(by_tangent.jacobian, reference.jacobian, scale) < 2.0e-4
+    assert _weighted_change(by_tangent.jacobian, reference.jacobian) < 5.0e-5
+    np.testing.assert_allclose(
+        by_tangent.wrenches, reference.wrenches, rtol=0, atol=1e-7 * np.abs(reference.wrenches).max())
+    np.testing.assert_array_equal(by_tangent.parameters, reference.parameters)
+    # The tangent is as repeatable as the rollout itself, which finite differences are not.
+    again = sens.tangent_sensitivities(beam, spline)
+    assert _entrywise_change(again.jacobian, by_tangent.jacobian, scale) < 1.0e-7
+
+
+@pytest.mark.cuda
+def test_tangent_sensitivities_satisfy_the_euler_identity_without_any_finite_difference():
+    """Static, gravity off: S . beta = w, to 1e-6 of the largest wrench component (measured 1e-7)."""
+    beam = specimen.load_beam(5.0, dt=1.0, gravity=(0.0, 0.0, 0.0))
+    spline = PoseSpline(jnp.asarray(CONTROL), duration=40.0)
+    result = sens.tangent_sensitivities(beam, spline)
+    np.testing.assert_allclose(
+        result.jacobian @ result.parameters, result.wrenches, rtol=0, atol=1e-6 * np.abs(result.wrenches).max())

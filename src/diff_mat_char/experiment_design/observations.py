@@ -83,16 +83,24 @@ def world_wrenches(reactions, positions, vertices, centers) -> np.ndarray:
     return np.concatenate([force, torque], axis=1)
 
 
-def sensor_wrenches(specimen: Specimen, run: rollout.Rollout, poses) -> np.ndarray:
-    """The sensor reading at the end of every step, ``(K, 6)``, for the fixture ``poses`` ``(K, 6)``."""
+def to_sensor_frame(specimen: Specimen, reactions, positions, poses) -> np.ndarray:
+    """Body reactions ``(K, V, 3)`` to sensor readings ``(K, 6)``, for the fixture ``poses`` ``(K, 6)``.
+
+    Linear in ``reactions``: the driven vertices are where the pose puts them whatever the
+    material, so the same map takes the derivative of the reactions to that of the reading.
+    """
     poses = np.asarray(poses)
-    reactions = body_reactions(specimen, run)
     centers = specimen.moving_center + poses[:, :3]
-    world = world_wrenches(reactions, run.positions[1:], specimen.moving_vertices, centers)
+    world = world_wrenches(np.asarray(reactions), positions, specimen.moving_vertices, centers)
     rotations = np.asarray(rotation_matrix(poses[:, 3:]))  # sensor axes as columns, in world axes
     force = np.einsum("kji,kj->ki", rotations, world[:, :3])
     torque = np.einsum("kji,kj->ki", rotations, world[:, 3:])
     return np.concatenate([force, torque], axis=1)
+
+
+def sensor_wrenches(specimen: Specimen, run: rollout.Rollout, poses) -> np.ndarray:
+    """The sensor reading at the end of every step, ``(K, 6)``, for the fixture ``poses`` ``(K, 6)``."""
+    return to_sensor_frame(specimen, body_reactions(specimen, run), run.positions[1:], poses)
 
 
 class Measurement(NamedTuple):
@@ -104,12 +112,12 @@ class Measurement(NamedTuple):
     run: rollout.Rollout
 
 
-def measure(specimen: Specimen, spline: PoseSpline, solver=None) -> Measurement:
+def measure(specimen: Specimen, spline: PoseSpline, solver=None, *, observer=None) -> Measurement:
     """Drive the fixture along ``spline`` from rest and read the sensor at every step."""
     dt = float(specimen.problem.solver.dt)
     times = spline.step_times(dt)
     poses = np.asarray(spline.poses(times))
     rest = specimen.rest_positions
     targets = np.asarray(spline.targets(rest[specimen.moving_vertices], specimen.moving_center, dt))
-    run = rollout.roll_out(specimen, targets, solver)
+    run = rollout.roll_out(specimen, targets, solver, observer=observer)
     return Measurement(times, poses, sensor_wrenches(specimen, run, poses), run)

@@ -26,13 +26,14 @@ class WrenchModel:
     """The forward model of one experiment: parameters in, wrench trajectory (and sensitivities) out.
 
     ``sensitivity_function(specimen, spline, solver=...)`` returns a ``Sensitivities``; the
-    default is the finite-difference one, and the implicit tangent drops in here.
+    default is the solver's tangent, and ``sensitivities.finite_difference_sensitivities`` is the
+    slower independent alternative.
     """
 
     specimen: Specimen
     spline: PoseSpline
     solver: object = None
-    sensitivity_function: Callable = sensitivities.finite_difference_sensitivities
+    sensitivity_function: Callable = sensitivities.tangent_sensitivities
 
     def wrenches(self, beta) -> np.ndarray:
         return observations.measure(self.specimen.with_material(*beta), self.spline, self.solver).wrenches
