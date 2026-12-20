@@ -12,8 +12,8 @@ iteration. Maths: `thrust1.md` (repo root, untracked). Solver: `external/diff-vb
 | 2 | Legacy comparison (Schumacher strip vs hex baselines) | **done** (`9d1ee83`) |
 | 3 | Six-DoF boundary motion (`trajectory.py`) | **done** (`9fdc0e4`) |
 | 4 | Six-axis wrench (`observations.py`) | **done** (`3b71637`) |
-| 5 | Sensitivities by finite differences | next |
-| 6 | Fisher information and recovery | |
+| 5 | Sensitivities by finite differences | **done** (`555566a`) |
+| 6 | Fisher information and recovery | next |
 | 7 | `tangent_step` in diff-vbd | |
 | 8 | Trajectory optimization | |
 | 9 | Demo script and figure | |
@@ -45,6 +45,17 @@ None blocking.
   **For step 7:** `gradient.step_is_trusted` uses the same start residual, so it will refuse
   these steps. `tangent_step` needs a trust test that works for prescribed-motion steps
   (for example against the residual at the first iterate, `report.guess_residual`).
+- **Solver noise floor.** `rollout.default_solver()` now also sets `stop_ratio = 1e-9` (the
+  solver default is 1e-6). The free residual does not go below about 1e-10 on these problems
+  (the line search works on energy values), and two runs of the same rollout differ by about
+  1e-9 relative in the wrench. Nothing downstream can be more reproducible than that.
+- **Accuracy of the finite-difference reference: about 1e-4.** For step 7, do not expect
+  `tangent_step` to match it better than that; `tangent_step` should be the more accurate of
+  the two. A sharper test that needs no finite difference: in a static, gravity-free run
+  `S . beta = w` (Euler's identity, since the energy is linear in the moduli).
+- `lam` is weakly observed: in noise units the largest `lam` sensitivity is 15 against 1826
+  for `mu` on the test trajectory (5 mm beam). Expect step 6's information matrix to be
+  strongly anisotropic and the D-optimal design to be mostly about `lam`.
 - **Shared GPU.** The user runs other jobs on the card (seen: `drop_gpu.py`). JAX's default
   preallocation then fails with an out-of-memory inside a kernel. `tests/conftest.py` sets
   `XLA_PYTHON_CLIENT_PREALLOCATE=false`; for scripts, prefix the command with it.
@@ -162,3 +173,35 @@ None blocking.
   about half each, pushing down on the fixture; a held 4 mm stretch pulls the fixture
   towards the base (Fz < -20 N).
 - Tests: `tests/test_experiment_design_observations.py` (5 pass; three need the GPU).
+
+## Step 5: sensitivities by finite differences (done)
+
+- `experiment_design/sensitivities.py`: `finite_difference_sensitivities(specimen, spline)`
+  returns `Sensitivities(wrenches (K, 6), jacobian (K, 6, 2), parameters (2,))`, columns
+  `d/d mu` and `d/d lam`, from central differences of whole rollouts (five rollouts in all).
+  Default relative step 3e-3.
+- Check: 5 mm beam, dt = 2 ms, 0.12 s six-DoF motion under gravity (60 steps). Change of the
+  sensitivities between successive relative steps, measured twice:
+
+  | Steps | Noise-weighted, per parameter | Entrywise, own scale |
+  |---|---|---|
+  | 1e-1 -> 3e-2 | 4e-3 | 4e-3 |
+  | 3e-2 -> 1e-2 | 4e-4 | 4e-4 |
+  | 1e-2 -> 3e-3 | 4e-5 | 4e-5 to 6e-5 |
+  | 3e-3 -> 1e-3 | 2e-5 to 3e-5 | 8e-5 to 1e-4 |
+  | 1e-3 -> 3e-4 | 6e-4 | 1e-3 |
+  | 3e-4 -> 1e-4 | 6e-4 to 7e-4 | 1e-3 to 2e-3 |
+
+  Converged over the decade 1e-2 .. 1e-3. Above it the truncation error falls by about 9x
+  per 3x in the step, as a central difference should. Below it solver noise dominates.
+  The log-determinant of the resulting information matrix is stable to 1e-5 over the whole
+  range 3e-2 .. 3e-5 (25.38667).
+- What it took: with the solver's default `stop_ratio` of 1e-6, repeat runs differed by 1e-8
+  and there was no clean decade. Tightening to 1e-9 gave it. Tighter still (1e-11, 1e-12,
+  double-precision PCG) did not help: the residual stalls near 1e-10.
+- Not understood: below 1e-3 the disagreement stays near 6e-4 instead of growing as 1/step,
+  which is not what independent noise would do. It does not affect the chosen step.
+- Check, Euler identity: static (dt = 1 s), gravity off, `S . beta = w` to 6.3e-6 of the
+  largest wrench component.
+- Tests: `tests/test_experiment_design_sensitivities.py` (2 pass, both need the GPU; run
+  twice, passed twice).
