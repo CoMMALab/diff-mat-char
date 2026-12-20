@@ -10,8 +10,8 @@ iteration. Maths: `thrust1.md` (repo root, untracked). Solver: `external/diff-vb
 |---|------|-------|
 | 1 | Assets and mesh | **done** (`d0b98aa`, diff-vbd `4d76b32`) |
 | 2 | Legacy comparison (Schumacher strip vs hex baselines) | **done** (`9d1ee83`) |
-| 3 | Six-DoF boundary motion (`trajectory.py`) | next |
-| 4 | Six-axis wrench (`observations.py`) | |
+| 3 | Six-DoF boundary motion (`trajectory.py`) | **done** (`9fdc0e4`) |
+| 4 | Six-axis wrench (`observations.py`) | next |
 | 5 | Sensitivities by finite differences | |
 | 6 | Fisher information and recovery | |
 | 7 | `tangent_step` in diff-vbd | |
@@ -111,3 +111,21 @@ None blocking.
   therefore do not transfer exactly: refitting with the stable form would give a slightly
   lower modulus.
 - Tests: `tests/test_experiment_design_legacy.py` (2 pass; the sweep needs the GPU).
+
+## Step 3: six-DoF boundary motion (done)
+
+- `experiment_design/trajectory.py`:
+  - a pose is `(translation mm, rotation vector rad)`; a driven point `X` goes to
+    `c0 + translation + exp([rotation]x)(X - c0)` with `c0 = specimen.moving_center`;
+  - `rotation_matrix` (Rodrigues, smooth at zero), `rigid_targets(poses, rest_points, center)`;
+  - `PoseSpline(control (n, 6), duration)`: uniform cubic B-spline, padded so it starts at
+    the zero pose with zero velocity and acceleration and ends at the last control point at
+    rest. It stays inside the convex hull of the control points, so bounds on control points
+    are bounds on the pose (useful for step 8). `spline.targets(rest_points, center, dt)`
+    gives the `(K, M, 3)` array `rollout.roll_out` takes.
+  - All JAX: differentiable in the control points (needed later for the mixed adjoint).
+- Check: on the 5 mm beam, a 0.6 s combined translation and rotation (up to 3 mm and 0.35
+  rad), 60 steps. Driven vertices match an independent NumPy statement of the rigid transform
+  to 1e-12 at every step, their velocity is `(b_k - b_{k-1}) / h` to 1e-10, the base does not
+  move, and every step converged.
+- Tests: `tests/test_experiment_design_trajectory.py` (4 pass; one needs the GPU).
