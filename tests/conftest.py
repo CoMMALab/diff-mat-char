@@ -1,6 +1,12 @@
 """Shared test configuration: tests marked ``cuda`` are skipped where newton_mk cannot run."""
 
-import pytest
+import os
+
+# The GPU is shared. JAX otherwise reserves most of the card on first use, which fails (as an
+# out-of-memory deep inside a kernel) the moment another job is on it. Set before JAX loads.
+os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
+
+import pytest  # noqa: E402
 
 
 def _has_newton_mk() -> bool:
