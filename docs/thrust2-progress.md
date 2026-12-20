@@ -12,8 +12,8 @@ record, whose "must know" notes still apply: `docs/thrust1-progress.md`. This re
 | 1 | Neural geometry (residual SDF) | **done** (`5d4da8e`) |
 | 2 | Geometry to simulation (dual contouring, fTetWild, Specimen) | **done** (`d8ca9c6`) |
 | 3 | Mesh motion (boundary on the level set, harmonic extension) | **done** (`f885bd2`) |
-| 4 | Reference-geometry derivative of the wrench, in diff-vbd | next |
-| 5 | Gradient of the information objective (mixed adjoint) | |
+| 4 | Reference-geometry derivative of the wrench, in diff-vbd | **done** (`bd6b334`, diff-vbd `8d70ea9`) |
+| 5 | Gradient of the information objective (mixed adjoint) | next |
 | 6 | Constraints | |
 | 7 | Geometry optimization under a fixed trajectory | |
 | 8 | Joint co-design | |
@@ -71,6 +71,27 @@ record, whose "must know" notes still apply: `docs/thrust1-progress.md`. This re
   weights-shaped gradient, `.largest_step(params, direction, max_travel)`, `.travel(points)`,
   `.boundary_velocity`, `.crease`. Step 5's chain is `d objective / d nodes -> motion.vjp`.
   Build 1.6 s; jvp 0.02 to 0.06 s; vjp 2.3 s (JAX compile dominates the first call).
+- diff-vbd's `StepLinearization.tangent(...)` now takes `d_rest_positions` (V, 3). It
+  includes the mass change. It does NOT imply anything about the previous state or the
+  prescribed targets: a rollout that starts from rest must pass `d_previous_position =
+  d_rest_positions` on its first step (`shape_sensitivity.wrench_shape_tangent` does).
+- `shape_sensitivity.wrench_shape_tangent(specimen, spline, d_rest) -> (W, dW)`: forward
+  mode, one direction, 6.4 s for 60 steps on the 5 mm beam. It is the reference for step 5.
+  `Specimen.with_rest_positions(points)` reassembles a specimen on moved nodes.
+- **Plan for step 5 (not started; a sketch to check, not a decision).** Per step k the
+  forward pass computes `x_k` from `g_free(x_k; x_{k-1}, v_{k-1}, X) = 0` and, for each
+  material parameter j, `Z_kj` from the tangent equation `[Dg . (Z_kj, e_j, Z_{k-1,j},
+  V_{k-1,j})]_free = 0`, and the reaction tangent `rho_kj = Dg . (...)` at all vertices. The
+  objective's cotangent on the sensitivities is `2 Sigma^-1 S_k I^-1`, which the linear map
+  `to_sensor_frame` pulls back to cotangents on `rho_kj`. A reverse sweep over the steps then
+  needs, per step: the VJP of `rho` (a JAX reverse-over-forward of the potential's gradient),
+  one adjoint solve with `H_k` per parameter for the `Z` equation, the VJP of that equation
+  with respect to `x_k` (a third derivative of the energy, again by JAX), one more adjoint
+  solve with `H_k` for the `x` equation, and the VJPs of `g` with respect to `X`, `x_{k-1}`,
+  `v_{k-1}`. So three linear solves per step for two parameters, on top of the forward
+  pass, and every `x_k`, `Z_kj` kept in memory. `H_k` should be re-linearized in the reverse
+  sweep, not stored: a linearization is about 20 MB at 2.5 mm and there are 100 steps. The
+  pieces that need the solver's operator belong in diff-vbd.
 - **Never size a step from the derivative.** The field is far from linear in its weights: a
   step predicted to move the boundary half a mesh size moved it tens of millimetres along
   some directions. Use `largest_step`, which measures the travel. Policy the tests assume:
@@ -206,3 +227,33 @@ record, whose "must know" notes still apply: `docs/thrust1-progress.md`. This re
   2.5 and 1.6 mm meshes). The remaining one-sidedness at exactly the bar is real geometry
   and is tested as such: the two one-sided speeds differ by root two.
 - Tests: `tests/test_geometry_design_mesh_motion.py` (20 pass, CPU, 30 s).
+
+## Step 4: reference-geometry derivative of the wrench (done)
+
+- diff-vbd `8d70ea9`: `tangent.py`'s gradient function takes the rest positions; masses are
+  the problem's own plus the change of `build_lumped_masses(rest, tets) * density`.
+  `StepLinearization.tangent(d_rest_positions=...)`.
+- This repo: `geometry_design/shape_sensitivity.py`, `Specimen.with_rest_positions`.
+- Check, in diff-vbd (`BoundaryDrivenTests`): a clamped beam under gravity, second step of a
+  motion, random rest direction on every node. Against finite differences: position 2.2e-9,
+  velocity 2.2e-9, clamp reaction 2.1e-9. With the mass change left out of the finite
+  difference the reaction derivative is off by 1.1%, so the mass term is real and included.
+- Check, chained over a rollout: 5 mm beam at a field 0.25 mm off the bar, dt = 2 ms, 60
+  steps, gravity on; direction = a change of the field's weights scaled to 1 mm of boundary
+  motion per unit, pushed through `MeshMotion.jvp`. Against central differences of whole
+  rollouts on the moved meshes, largest error relative to each wrench axis's own largest
+  derivative:
+
+  | Step in the weights (mm of boundary motion) | Error |
+  |---|---|
+  | 3e-2 | 2.4e-2 |
+  | 1e-2 | 2.7e-3 |
+  | 3e-3 | 2.4e-4 |
+  | 1e-3 | 1.3e-4 |
+
+  Falling with the step squared, then the reference's noise floor. A millimetre of boundary
+  motion changes the wrench by up to 9% (torques) of its size.
+- Check, diff-vbd's own tests: `tools/newton_mk_gpu_check.sh` 63 passed. Full suite on the
+  GPU: 408 passed, 1 xfailed, 1 failed; the failure is the known `test_static` bit-identity
+  test (see Thrust 1's record). This repo's fast tests: 78 passed.
+- Tests here: `tests/test_geometry_design_shape_sensitivity.py` (3 pass; one needs the GPU).
