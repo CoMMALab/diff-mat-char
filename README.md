@@ -83,6 +83,19 @@ The committed figure and its data ([`docs/figures`](docs/figures)) are one run o
 with `--out docs/figures`. Everything in it is simulated: the sensor noise is a placeholder
 (one resolution step of an ATI Mini40 SI-40-2 per axis), and the mesh is a coarse one.
 
+Blender animations of the three motions are in [`docs/animations`](docs/animations)
+(`axial_pull.mp4`, `pull_with_twist.mp4`, `optimized.mp4`). They are made by
+
+```bash
+uv run python -m diff_mat_char.experiment_design.animate --azimuth 305 --set ground_drop=0
+```
+
+which simulates each motion, writes it with diff-vbd's `export_simulation_npz`, and renders it
+with the group's Blender renderer (`research/viz`: BlenderToolbox, Cycles). That renderer and
+its Blender environment are not in this repository or the submodule; the script looks for them
+at `~/nedo-runs/viz/src` and `~/nedo-runs/viz/env/bin/python`, or wherever `--renderer-src` and
+`--renderer-python` (or `DMC_RENDERER_SRC` and `DMC_RENDERER_PYTHON`) point.
+
 To design a trajectory yourself (about fifteen minutes):
 
 ```bash

@@ -1,0 +1,93 @@
+{
+  "bundle": "/home/chang940/diff-mat-char/runs/animations/optimized.npz",
+  "mode": "anim",
+  "camera": {
+    "origin": [
+      247.82174533465442,
+      -320.3547716155884,
+      205.2100175431013
+    ],
+    "forward": [
+      -0.5318108111446445,
+      0.7595045499001312,
+      -0.374606593415912
+    ],
+    "right": [
+      0.8191520442889918,
+      0.573576436351046,
+      -0.0
+    ],
+    "up": [
+      -0.21486551488510405,
+      0.3068597568007795,
+      0.9271838545667873
+    ],
+    "focal": 85.0,
+    "near": 407.8957238852464,
+    "far": 494.68160435624145,
+    "azimuth": 305.0,
+    "elevation": 22.0
+  },
+  "ground": 0.0,
+  "look": {
+    "resolution": [
+      1920,
+      1080
+    ],
+    "samples": 128,
+    "exposure": 1.5,
+    "view_transform": "Standard",
+    "denoise": true,
+    "background": "",
+    "palette": [
+      "#90D2EC",
+      "#F4A582",
+      "#A8D5A2",
+      "#F6D776",
+      "#C3A9DE",
+      "#F2A9C4",
+      "#9FC8C2",
+      "#D8BC9E"
+    ],
+    "color_by": "body",
+    "hue": 0.5,
+    "saturation": 1.0,
+    "value": 1.0,
+    "brightness": 0.0,
+    "contrast": 0.0,
+    "strobe_fade": 0.75,
+    "roughness": 0.3,
+    "specular": 0.5,
+    "coat": 0.0,
+    "coat_roughness": 0.05,
+    "metallic": 0.0,
+    "subsurface": 0.0,
+    "sheen": 0.0,
+    "ior": 1.45,
+    "ao_strength": 0.0,
+    "shading": "auto",
+    "sharp_angle": 35.0,
+    "subdivision": 0,
+    "edges": false,
+    "edge_thickness": 0.0015,
+    "edge_color": "#2B2B2B",
+    "sun_azimuth": -55.0,
+    "sun_elevation": 55.0,
+    "sun_strength": 2.0,
+    "sun_softness": 0.3,
+    "ambient": 0.1,
+    "ground": "shadow",
+    "ground_reflectance": 0.25,
+    "ground_roughness": 0.08,
+    "shadow_brightness": 0.9,
+    "shadow_threshold": 0.05,
+    "ground_drop": 0.0,
+    "collider_color": "#E4E4E4",
+    "collider_roughness": 0.6,
+    "focal": 85.0,
+    "elevation": 22.0,
+    "three_quarter": 35.0,
+    "margin": 0.08
+  },
+  "fps": 50
+}
