@@ -45,6 +45,16 @@ None blocking.
   **For step 7:** `gradient.step_is_trusted` uses the same start residual, so it will refuse
   these steps. `tangent_step` needs a trust test that works for prescribed-motion steps
   (for example against the residual at the first iterate, `report.guess_residual`).
+- **Do not chain a commit after a piped test command.** `pytest ... | tail -1 && git commit`
+  commits whatever the tests did, because the pipe's status is `tail`'s. Step 7 was committed
+  and pushed that way on a run with one failure. Run the tests, read the result, then commit
+  in a separate command.
+- **Residual floor (`1a25180`).** `rollout.RESIDUAL_FLOOR = 1e-7` N RMS: `roll_out` raises if a
+  step ends above it. The solver reports steps that leave through its stall exit as converged
+  with residuals up to about 1e-8 (22 stalled steps in 480, worst 1.5e-9; 18 in 600, worst
+  1.1e-8). With `stall_passes=0` the same steps run out of their 100 passes at 2e-10 to 1e-8,
+  so the floor is the solver's, not the exit's. Any tolerance on a rollout quantity tighter
+  than about 1e-6 N is at risk of failing intermittently.
 - **Solver noise floor.** `rollout.default_solver()` now also sets `stop_ratio = 1e-9` (the
   solver default is 1e-6). The free residual does not go below about 1e-10 on these problems
   (the line search works on energy values), and two runs of the same rollout differ by about
@@ -187,6 +197,12 @@ None blocking.
   about half each, pushing down on the fixture; a held 4 mm stretch pulls the fixture
   towards the base (Fz < -20 N).
 - Tests: `tests/test_experiment_design_observations.py` (5 pass; three need the GPU).
+- **Correction (`1a25180`).** The balance figures above came from one run. The test built on them
+  (free-vertex leftover under 1e-7 of 0.39 N) failed about one run in five, with a leftover of
+  6.7e-8 N on one vertex, and went unnoticed until step 7. The test now checks (a) the balance
+  over all vertices as an exact identity, to round-off; (b) the free-vertex leftover against
+  `rollout.RESIDUAL_FLOOR`; (c) that the two ends are off by no more than that leftover, and
+  by less than 1e-5 of the force. Passed six runs in a row, and the whole suite three in a row.
 
 ## Step 5: sensitivities by finite differences (done)
 
@@ -292,3 +308,8 @@ None blocking.
 - A mistake caught by the suite: the refactor moved `_projector` out of `gradient.py` and one
   existing test imported it from there. The test now imports it from `linearization`.
 - Tests here: `tests/test_experiment_design_sensitivities.py` (4 pass, run three times).
+- **Committed on a failing run.** The outer commit for this step was made by a command chain
+  that did not see a "1 failed, 23 passed" result. The failure was the step 4 balance test,
+  unrelated to the tangent and fixed in `1a25180`; the step 7 checks themselves passed in that run
+  and in every run since (whole suite: 24 of 24, seven runs out of eight before the fix, three
+  of three after).
