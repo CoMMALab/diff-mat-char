@@ -7,9 +7,14 @@ Vertex Block Descent solver, vendored as a git submodule under
 [`external/diff-vbd`](external/diff-vbd) and installed editable into this project's
 [uv](https://docs.astral.sh/uv/) environment.
 
-> **Migration in progress.** The fitting code still runs on the in-house hex FEM engine
-> while it is ported to diff-vbd. The last pre-migration commit is tagged `legacy-hex-fem`,
-> and reference outputs from it are in [`tests/baselines`](tests/baselines).
+Two things live here:
+
+- **Experiment design** ([`src/diff_mat_char/experiment_design`](src/diff_mat_char/experiment_design)):
+  choosing the six-DoF fixture trajectory that tells the most about a specimen's material
+  parameters, on diff-vbd's `newton_mk` solver. See [the demonstration](#experiment-design-demonstration).
+- **Legacy fitting** (`dmc-fit` and friends): still on the in-house hex FEM engine. The last
+  commit before the diff-vbd work is tagged `legacy-hex-fem`, and reference outputs from it
+  are in [`tests/baselines`](tests/baselines).
 
 ## Installation
 
@@ -46,6 +51,53 @@ git add external/diff-vbd                   # record the new pin
 uv sync --extra cuda                        # pick up any dependency changes
 uv run pytest external/diff-vbd/tests       # the solver's own suite (CPU-safe part)
 PYTHON=$PWD/.venv/bin/python external/diff-vbd/tools/newton_mk_gpu_check.sh   # rebuild + GPU tests
+```
+
+## Experiment-design demonstration
+
+```bash
+uv run python -m diff_mat_char.experiment_design.demo
+```
+
+Needs a CUDA GPU and the `newton_mk` build from the installation steps. It takes about ten
+minutes for the default 200 samples (`--samples 20` for a two-minute look) and writes
+`runs/experiment_design_demo/experiment_design_demo.{png,json}`.
+
+The specimen is a 20 x 20 x 80 mm bar, fixed at one end and held at the other by a fixture
+that carries a six-axis force/torque sensor. The fixture is moved for two seconds; the sensor's
+wrench is the measurement; the unknowns are the Lame parameters (mu, lam) of a stable
+Neo-Hookean material. The script compares three fixture trajectories, all inside the rig's
+force, torque, speed and acceleration limits:
+
+- **axial pull** and **pull with twist**: what one would try by hand;
+- **optimized**: found by maximizing the D-optimal criterion, the log-determinant of the
+  Fisher information of the wrench trajectory about (mu, lam).
+
+For each it reports that criterion and the standard errors it predicts (the Cramer-Rao bound),
+then checks the prediction by simulating many noisy experiments and fitting the parameters to
+each one.
+
+![Manual against optimized trajectories](docs/figures/experiment_design_demo.png)
+
+The committed figure and its data ([`docs/figures`](docs/figures)) are one run of this script
+with `--out docs/figures`. Everything in it is simulated: the sensor noise is a placeholder
+(one resolution step of an ATI Mini40 SI-40-2 per axis), and the mesh is a coarse one.
+
+To design a trajectory yourself (about fifteen minutes):
+
+```bash
+uv run python -m diff_mat_char.experiment_design.optimize --out runs/my_design.json
+```
+
+Pieces, in the order they build on each other: `specimen` and `meshing` (the bar as a diff-vbd
+problem, from STEP CAD), `trajectory` (the pose spline), `rollout` and `observations` (time
+stepping and the sensor's wrench), `sensitivities` (d wrench / d parameters, through
+diff-vbd's `tangent_step`), `information` and `estimate` (Fisher information and Gauss-Newton
+recovery), `optimize`, `demo`. How each was checked, with numbers, is in
+[`docs/thrust1-progress.md`](docs/thrust1-progress.md).
+
+```bash
+uv run pytest tests/test_experiment_design_*.py -m "not slow"    # about three minutes on the GPU
 ```
 
 ## Fitting models to `disp_smoothed.csv`

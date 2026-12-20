@@ -248,3 +248,8 @@ tests/baselines/*
 # Fine strip meshes for the legacy comparison: regenerated on demand
 # (diff_mat_char.experiment_design.legacy_comparison), too large to commit.
 assets/schumacher/strip_h0.*.msh
+
+# Demo output (uv run python -m diff_mat_char.experiment_design.demo); the committed copy of
+# the figure and its data lives in docs/figures.
+runs/
+!docs/figures/*.png
