@@ -98,6 +98,23 @@ def to_sensor_frame(specimen: Specimen, reactions, positions, poses) -> np.ndarr
     return np.concatenate([force, torque], axis=1)
 
 
+def to_sensor_frame_transpose(specimen: Specimen, wrench_bars, positions, poses) -> np.ndarray:
+    """The transpose of ``to_sensor_frame``: cotangents of readings ``(K, 6)`` to cotangents of
+    the body reactions ``(K, V, 3)``. Non-zero on the driven face only."""
+    poses = np.asarray(poses)
+    wrench_bars = np.asarray(wrench_bars)
+    vertices = specimen.moving_vertices
+    centers = specimen.moving_center + poses[:, :3]
+    rotations = np.asarray(rotation_matrix(poses[:, 3:]))
+    force = np.einsum("kij,kj->ki", rotations, wrench_bars[:, :3])  # back to world axes
+    torque = np.einsum("kij,kj->ki", rotations, wrench_bars[:, 3:])
+    arms = positions[:, vertices] - centers[:, None, :]
+    out = np.zeros(positions.shape)
+    # reading = -(sum r, sum arm x r): so r_bar = -(force_bar + torque_bar x arm).
+    out[:, vertices] = -(force[:, None, :] + np.cross(torque[:, None, :], arms))
+    return out
+
+
 def sensor_wrenches(specimen: Specimen, run: rollout.Rollout, poses) -> np.ndarray:
     """The sensor reading at the end of every step, ``(K, 6)``, for the fixture ``poses`` ``(K, 6)``."""
     return to_sensor_frame(specimen, body_reactions(specimen, run), run.positions[1:], poses)

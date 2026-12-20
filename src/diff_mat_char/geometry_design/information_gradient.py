@@ -1,0 +1,128 @@
+"""Gradient of the information objective with respect to the specimen's undeformed shape.
+
+The objective is ``log det`` of the Fisher information of the wrench trajectory about the material
+parameters. It is built from sensitivities, ``d wrench / d (mu, lam)``, so its derivative with
+respect to the shape is a second derivative of the simulation. It is computed forward over the
+two material parameters and reverse over everything else:
+
+1. **Forward.** One rollout, carrying the two material tangents through every step, as in
+   ``experiment_design.sensitivities``. That gives the sensitivities, the information matrix and
+   ``log det``. Every step's state and tangents are kept.
+2. **Seed.** ``d log det / d S_k = 2 Sigma^-1 S_k I^-1``, pulled back through the (linear) change
+   of frame to cotangents of each step's reaction tangents on the driven face.
+3. **Reverse.** Backwards over the steps, ``diff_vbd``'s ``StepLinearization.pull`` turns the
+   cotangents of a step's state and tangents into those of the step before, and adds that step's
+   direct dependence on the rest positions. The rollout starts from the rest state, so what is
+   left on the first step's starting position is a gradient on the rest positions too.
+
+The result is ``d log det / d nodal rest coordinates``; ``MeshMotion.vjp`` takes it to the neural
+field's weights. Nothing here knows how the mesh was made.
+"""
+
+from __future__ import annotations
+
+import time
+from typing import NamedTuple
+
+import jax.numpy as jnp
+import numpy as np
+
+from diff_vbd.solver.newton_mk import tangent
+
+from diff_mat_char.experiment_design import information, observations, rollout, sensitivities
+from diff_mat_char.experiment_design.observations import MINI40_SI_40_2, SensorNoise
+from diff_mat_char.experiment_design.specimen import Specimen
+from diff_mat_char.experiment_design.trajectory import PoseSpline
+
+
+class ShapeGradient(NamedTuple):
+    log_det: float
+    information: np.ndarray  # (2, 2)
+    wrenches: np.ndarray  # (K, 6)
+    jacobian: np.ndarray  # (K, 6, 2) d wrench / d (mu, lam)
+    #: d log det / d rest positions, (V, 3). Zero derivative directions (held faces) included as computed.
+    rest_gradient: np.ndarray
+    forward_seconds: float
+    reverse_seconds: float
+
+
+def _linearize(solver, problem, state, result):
+    return tangent.linearize_step(solver, problem, state, result,
+                                  resolved_ratio=sensitivities.TANGENT_TRUST_RATIO,
+                                  resolved_absolute=rollout.STOP_ABSOLUTE)
+
+
+def log_det_shape_gradient(specimen: Specimen, spline: PoseSpline, *, noise: SensorNoise = MINI40_SI_40_2,
+                           solver=None) -> ShapeGradient:
+    """``log det`` of the information about ``(mu, lam)`` and its gradient in the nodal rest coordinates."""
+    material = specimen.problem.material
+    one = jnp.ones_like(material.mu)
+    seeds = ({"d_mu": one}, {"d_lam": one})
+    count = len(seeds)
+
+    # ---- forward: states, tangents and reaction tangents of every step
+    started = time.perf_counter()
+    steps = []  # per step: (state before, result, [TangentDirection per parameter])
+    carried = [None] * count
+    d_reactions = [[] for _ in range(count)]
+
+    def observer(solver_, problem, state, result):
+        lin = _linearize(solver_, problem, state, result)
+        directions = []
+        for j, seed in enumerate(seeds):
+            previous = {} if carried[j] is None else {
+                "d_previous_position": carried[j][0], "d_previous_velocity": carried[j][1]}
+            pushed = lin.tangent(**seed, **previous)
+            directions.append(tangent.TangentDirection(position=pushed.position, **seed, **previous))
+            carried[j] = (pushed.position, pushed.velocity)
+            d_reactions[j].append(np.asarray(pushed.reaction))
+        steps.append((solver_, problem, state, result, directions))
+
+    measurement = observations.measure(specimen, spline, solver, observer=observer)
+    positions = measurement.run.positions[1:]
+    jacobian = np.stack(
+        [observations.to_sensor_frame(specimen, np.stack(d), positions, measurement.poses) for d in d_reactions],
+        axis=-1)
+    info = information.fisher_information(jacobian, noise)
+    log_det = information.log_det(info)
+    forward_seconds = time.perf_counter() - started
+
+    # ---- seed: d log det / d S_k = 2 Sigma^-1 S_k I^-1, pulled back to the reactions
+    started = time.perf_counter()
+    weight = 1.0 / np.asarray(noise.sigma) ** 2
+    jacobian_bar = 2.0 * weight[None, :, None] * jacobian @ np.linalg.inv(info)  # (K, 6, 2)
+    reaction_bars = [observations.to_sensor_frame_transpose(specimen, jacobian_bar[:, :, j], positions,
+                                                            measurement.poses) for j in range(count)]
+
+    # ---- reverse over the steps
+    zero = np.zeros(specimen.rest_positions.shape)
+    position_bar, velocity_bar = zero, zero
+    tangent_bars = [(zero, zero) for _ in range(count)]
+    rest_gradient = zero.copy()
+    for k in range(len(steps) - 1, -1, -1):
+        solver_, problem, state, result, directions = steps[k]
+        pulled = _linearize(solver_, problem, state, result).pull(
+            directions, position_bar=position_bar, velocity_bar=velocity_bar,
+            direction_bars=[tangent.TangentCotangent(position=tangent_bars[j][0], velocity=tangent_bars[j][1],
+                                                     reaction=reaction_bars[j][k]) for j in range(count)])
+        rest_gradient += np.asarray(pulled.rest_positions)
+        position_bar, velocity_bar = pulled.previous_position, pulled.previous_velocity
+        tangent_bars = list(pulled.directions)
+    # The rollout starts at rest: its initial position IS the rest positions (velocity and
+    # tangents start at zero and depend on nothing).
+    rest_gradient += np.asarray(position_bar)
+    return ShapeGradient(log_det, info, measurement.wrenches, jacobian, rest_gradient,
+                         forward_seconds, time.perf_counter() - started)
+
+
+def log_det_field_gradient(motion, params, specimen: Specimen, spline: PoseSpline, *,
+                           noise: SensorNoise = MINI40_SI_40_2, solver=None):
+    """``(ShapeGradient, gradient with respect to the field's weights)`` at ``params``.
+
+    ``motion`` is the ``MeshMotion`` of ``specimen``'s mesh; the specimen is rebuilt on the nodes
+    that ``params`` puts them at, differentiated in those nodes, and the result pulled back
+    through the mesh motion to the weights.
+    """
+    moved = specimen.with_rest_positions(motion.positions(params))
+    gradient = log_det_shape_gradient(moved, spline, noise=noise, solver=solver)
+    return gradient, motion.vjp(params, gradient.rest_gradient)
