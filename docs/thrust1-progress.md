@@ -14,8 +14,8 @@ iteration. Maths: `thrust1.md` (repo root, untracked). Solver: `external/diff-vb
 | 4 | Six-axis wrench (`observations.py`) | **done** (`3b71637`) |
 | 5 | Sensitivities by finite differences | **done** (`555566a`) |
 | 6 | Fisher information and recovery | **done** (`839eb64`) |
-| 7 | `tangent_step` in diff-vbd | next |
-| 8 | Trajectory optimization | |
+| 7 | `tangent_step` in diff-vbd | **done** (`f891244`, diff-vbd `44c9045`) |
+| 8 | Trajectory optimization | next |
 | 9 | Demo script and figure | |
 
 ## Open questions for the user
@@ -56,6 +56,13 @@ None blocking.
 - `lam` is weakly observed: in noise units the largest `lam` sensitivity is 15 against 1826
   for `mu` on the test trajectory (5 mm beam). Expect step 6's information matrix to be
   strongly anisotropic and the D-optimal design to be mostly about `lam`.
+- **Use `sensitivities.tangent_sensitivities`** (now the default in `estimate.WrenchModel`).
+  One linearized rollout on the 5 mm beam, 60 steps: 1.8 s (a plain rollout 0.9 s, finite
+  differences 5.3 s). It is repeatable to 1e-9, where finite differences are good to 1e-4.
+- **Trust ratio.** `sensitivities.TANGENT_TRUST_RATIO = 1e-4` is passed to diff-vbd's
+  `linearize_step` (whose default is 1e-6). Measured over rollouts: 0 to 6 steps in 200 leave
+  the Newton loop through the stall exit and end between 1e-6 and 8e-6 of their reference
+  residual; none above 1e-5. At the default, whole rollouts were refused at random.
 - **Costs to plan steps 7 to 9 around** (5 mm beam, 60 steps): one rollout about 0.5 s; one
   finite-difference linearization (five rollouts) about 2.5 s; one Monte Carlo recovery about
   1.5 s; 400 recoveries 10 minutes. On the 1.6 mm mesh a step costs roughly 2 to 3 times
@@ -243,3 +250,45 @@ None blocking.
   (A 40-sample pilot gave a ratio of 1.42, which was sampling luck at an uncertainty of 0.23.)
 - Tests: `tests/test_experiment_design_information.py` (6 pass: 4 on CPU, 2 on the GPU, one
   of them the slow 150-sample Monte Carlo).
+
+## Step 7: `tangent_step` in diff-vbd (done)
+
+- diff-vbd `44c9045` on `experiment-design`:
+  - `NewtonMkSolver.step(..., prescribed_position=, prescribed_velocity=)`: explicit Dirichlet
+    targets for one step (velocity defaults to the discrete one).
+  - `newton_mk/linearization.py`: `make_linearize(options)` and `solve(lin, rhs, ...)`, split
+    out of `gradient.py`; the adjoint uses them. `solve` undoes `pcg_bsr`'s sign.
+  - `newton_mk/tangent.py`: `linearize_step(solver, problem, state, result)` returns a
+    `StepLinearization`; `.tangent(d_mu=, d_lam=, d_previous_position=, d_previous_velocity=,
+    d_prescribed_position=, d_prescribed_velocity=)` returns `StepTangent(position, velocity,
+    reaction, cg_iterations, bad_curvature)`. `tangent_step` is the one-call form.
+    `step_is_resolved(report, ratio, absolute)` is the trust test: it compares with the larger
+    of the start residual and the first iterate's, so it works for boundary-driven steps.
+  - README section on driving a boundary and the forward derivative.
+- This repo: `rollout.roll_out` sets the boundary through the new arguments and takes an
+  `observer`; `observations.to_sensor_frame` is the linear map from reactions to readings;
+  `sensitivities.tangent_sensitivities` propagates `(d position, d velocity)` per parameter
+  along the rollout and maps `d reaction` to the wrench sensitivity.
+- Check, in diff-vbd (`tests/test_newton_mk.py`, `TangentTests` and `BoundaryDrivenTests`):
+  - tangent against the adjoint, `<w, dx> = <dL/dtheta, dtheta>`, no finite difference:
+    8.7e-13 (mu), 4.7e-13 (lam), 8.0e-11 (previous position), 7.5e-13 (previous velocity);
+  - tangent against finite differences of the whole state, contact scene: 1.4e-9 (mu), 2.9e-9
+    (lam), 4.4e-8 (previous position), 2.8e-10 (previous velocity);
+  - beam with a moved clamp, second step of a motion: position, velocity and clamp reaction
+    against finite differences, 1.8e-10 to 3.1e-10 (boundary direction), 5.8e-9 (mu), 1.1e-8
+    (lam);
+  - explicit targets give the same step as the carry route, to 1e-11.
+- Check, wrench sensitivities against step 5 (5 mm beam, dt = 2 ms, 60 steps, gravity on):
+  1.1e-5 entrywise and 4.1e-6 noise-weighted; static and gravity-free, 9.9e-6 and 4.9e-6.
+  Both inside the reference's 1e-4 accuracy. Same wrenches to 1e-9. Log det of the
+  information matrix 25.386667 against 25.386668.
+- Check, Euler identity with no finite difference: `S . beta = w` to 1.1e-7 (finite
+  differences reach 5.8e-7).
+- Check, diff-vbd's own tests: `tools/newton_mk_gpu_check.sh` 62 passed. Full suite on the
+  GPU: 434 passed, 1 xfailed, 1 failed. The failure is
+  `test_static.py::test_material_object_and_lame_floats_are_the_same_default_material`, the
+  bit-identity test that already failed on this GPU before any change here; it passes on CPU
+  (9 of 9 in that file), which is how upstream CI runs it.
+- A mistake caught by the suite: the refactor moved `_projector` out of `gradient.py` and one
+  existing test imported it from there. The test now imports it from `linearization`.
+- Tests here: `tests/test_experiment_design_sensitivities.py` (4 pass, run three times).
