@@ -97,6 +97,18 @@ class Options:
     duration: float = 2.0
     dt: float = 2.0e-2
     limits: constraints.Limits = constraints.LIMITS
+    #: Hold the volume at the bar's: the volume band becomes 1 +- ``volume_tolerance``, every
+    #: step is taken tangent to the constant-volume surface, and each trial is put back on it.
+    equal_volume: bool = False
+    volume_tolerance: float = 0.005  # of the bar's volume: the hard limit in equal-volume mode
+
+    @property
+    def hard_limits(self) -> constraints.Limits:
+        """``limits``, with the volume band narrowed to the bar's volume in equal-volume mode."""
+        if not self.equal_volume:
+            return self.limits
+        return dataclasses.replace(self.limits, volume_low=1.0 - self.volume_tolerance,
+                                   volume_high=1.0 + self.volume_tolerance)
     rig: optimize.Limits = optimize.RIG_LIMITS
     noise: SensorNoise = MINI40_SI_40_2
 
@@ -120,12 +132,12 @@ class Assessment:
 
 
 def _violations(geometry, usage, stretch, options: Options) -> list[str]:
-    out = geometry.violations(options.limits)
+    out = geometry.violations(options.hard_limits)
     for name, use in zip(optimize.CONSTRAINT_NAMES, usage):
         if use > 1.0:
             out.append(f"{name} at {100 * use:.1f}% of its limit")
-    if stretch > options.limits.max_stretch:
-        out.append(f"largest principal stretch {stretch:.3f}, over {options.limits.max_stretch:g}")
+    if stretch > options.hard_limits.max_stretch:
+        out.append(f"largest principal stretch {stretch:.3f}, over {options.hard_limits.max_stretch:g}")
     return out
 
 
@@ -347,14 +359,39 @@ def optimize_shape(backend, design, control, options: Options = Options(), *,
         ascent = realization.pull(at, gradient.rest_gradient) - penalty_gradient
         return _Point(at, merit, ascent, row, realization.motion_jacobian(at))
 
-    def direction(point: _Point) -> np.ndarray:
-        """Steepest ascent of the merit in the metric of boundary motion (regularized)."""
-        jacobian = point.jacobian
-        gram = jacobian.T @ jacobian
+    def metric(point: _Point) -> np.ndarray:
+        """Boundary motion's metric in the design variables, regularized: ``J^T J + lambda I``."""
+        gram = point.jacobian.T @ point.jacobian
         damping = options.damping * np.trace(gram) / gram.shape[0] + 1e-30
-        return np.linalg.solve(gram + damping * np.eye(gram.shape[0]), point.ascent)
+        return gram + damping * np.eye(gram.shape[0])
 
-    def trial_along(point: _Point, step: np.ndarray, realization, travel: float, ceiling: float):
+    def direction(point: _Point) -> tuple[np.ndarray, np.ndarray | None]:
+        """``(step, restoring)``. ``step`` is the steepest ascent of the merit in the metric of
+        boundary motion. In equal-volume mode it is that ascent within the tangent of the
+        constant-volume surface, and ``restoring`` is the metric's shortest direction that
+        changes the volume (used to put a trial back on that surface); else ``None``."""
+        matrix = metric(point)
+        step = np.linalg.solve(matrix, point.ascent)
+        if not options.equal_volume:
+            return step, None
+        _, normal = backend.volume(point.design)
+        restoring = np.linalg.solve(matrix, normal)
+        return step - (normal @ step) / (normal @ restoring) * restoring, restoring
+
+    def at_bar_volume(trial: np.ndarray, restoring: np.ndarray | None) -> np.ndarray:
+        """``trial`` moved along ``restoring`` until its volume is the bar's (Newton steps, to a
+        fiftieth of the tolerance; a long step can need several)."""
+        if restoring is None:
+            return trial
+        for _ in range(8):
+            fraction, normal = backend.volume(trial)
+            if abs(fraction - 1.0) < 0.02 * options.volume_tolerance:
+                break
+            trial = trial - (fraction - 1.0) / (normal @ restoring) * restoring
+        return trial
+
+    def trial_along(point: _Point, step: np.ndarray, realization, travel: float, ceiling: float,
+                    restoring: np.ndarray | None = None):
         """``(design moved along step, the multiple of step taken)``, sized so that the boundary
         travels ``travel`` mm in this update (measured) and the multiple stays under ``ceiling``;
         ``None`` when the mesh cannot follow even a tenth of that travel."""
@@ -364,7 +401,7 @@ def optimize_shape(backend, design, control, options: Options = Options(), *,
             return None
         scale = min(travel / predicted, ceiling)
         for _ in range(8):
-            trial = point.design + scale * step
+            trial = at_bar_volume(point.design + scale * step, restoring)
             try:
                 after = realization.nodes(trial)[realization.boundary]
             except backends.MotionError:
@@ -422,8 +459,8 @@ def optimize_shape(backend, design, control, options: Options = Options(), *,
     travel, updates, fresh_mesh = largest, 0, True
     ceiling = np.inf  # half the multiple of the step that was last refused from this point
     while updates < options.updates and len(history) < options.evaluations and not exhausted():
-        step = direction(point)
-        found = trial_along(point, step, mesh[0], travel, ceiling)
+        step, restoring = direction(point)
+        found = trial_along(point, step, mesh[0], travel, ceiling, restoring)
         candidate = evaluate(found[0], mesh, "trial") if found is not None else None
         if candidate is not None:
             predicted = float(point.ascent @ step) * found[1]
@@ -526,6 +563,7 @@ def main() -> None:
                         help="fresh meshes at --validation-edge-length that decide what is retained (0: none)")
     parser.add_argument("--validation-edge-length", type=float, default=Options.validation_edge_length)
     parser.add_argument("--validation-every", type=int, default=Options.validation_every)
+    parser.add_argument("--equal-volume", action="store_true", help="hold the volume at the bar's")
     parser.add_argument("--trajectory", default="optimized", help="name in the Thrust 1 design file")
     parser.add_argument("--start", type=Path, default=None, help="a saved geometry to continue from (default: the bar)")
     parser.add_argument("--out", type=Path, default=GEOMETRY_PATH)
@@ -546,7 +584,7 @@ def main() -> None:
             args.out.with_suffix(".json").write_text(json.dumps(record, indent=1))
         return
     options = Options(updates=args.updates, edge_length=args.edge_length, evaluations=args.evaluations,
-                      quadratic=args.quadratic, damping=args.damping, validation_meshes=args.validation_meshes,
+                      quadratic=args.quadratic, damping=args.damping, equal_volume=args.equal_volume, validation_meshes=args.validation_meshes,
                       validation_edge_length=args.validation_edge_length, validation_every=args.validation_every)
     if args.start is None:
         config = sdf.SDFConfig()

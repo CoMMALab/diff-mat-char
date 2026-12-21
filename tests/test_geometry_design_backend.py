@@ -54,3 +54,50 @@ def test_the_shared_optimizer_names_no_representation():
         source = inspect.getsource(function)
         for name in ("sdf.", "tetmesh.", "mesh_motion", "extraction", "field_of", "ravel_pytree"):
             assert name not in source, (function.__name__, name)
+
+
+# ---- step 2a: equal volume ------------------------------------------------------------------
+
+def test_the_bar_measures_exactly_its_own_volume_and_the_gradient_is_right():
+    backend = backends.NeuralSDF(CONFIG)
+    bar = backend.bar()
+    fraction, gradient = backend.volume(bar)
+    assert fraction == pytest.approx(1.0, abs=1e-12)
+    direction = 1.0e-4 * np.random.default_rng(0).normal(size=bar.size)
+    measured = 0.5 * (backend.volume(bar + direction)[0] - backend.volume(bar - direction)[0])
+    assert measured == pytest.approx(gradient @ direction, rel=1e-6)
+
+
+def test_equal_volume_narrows_the_band_to_the_bars_volume_and_keeps_the_other_limits():
+    plain = optimize_geometry.Options()
+    assert plain.hard_limits == plain.limits
+    equal = optimize_geometry.Options(equal_volume=True)
+    limits = equal.hard_limits
+    assert (limits.volume_low, limits.volume_high) == (1.0 - equal.volume_tolerance, 1.0 + equal.volume_tolerance)
+    assert equal.volume_tolerance == 0.005
+    assert (limits.minimum_feature, limits.max_stretch) == (plain.limits.minimum_feature, plain.limits.max_stretch)
+    # A design 1% over the bar's volume is a violation there and not in the 110% band.
+    over = constraints.GeometryReport(0.0, 5.0, 1.01, 8.0, 1, True, 0.005)
+    inside = np.full(8, 0.5)
+    assert optimize_geometry._violations(over, inside, 1.4, plain) == []
+    assert len(optimize_geometry._violations(over, inside, 1.4, equal)) == 1
+
+
+def test_a_step_in_the_volume_tangent_put_back_on_the_surface_keeps_the_bars_volume():
+    """The two operations of equal-volume mode, with the identity as metric: a direction with
+    its volume-changing part removed changes the volume only to second order, and two Newton
+    steps along the volume gradient remove what is left."""
+    backend = backends.NeuralSDF(CONFIG)
+    bar = backend.bar()
+    _, normal = backend.volume(bar)
+    step = np.random.default_rng(1).normal(size=bar.size)
+    step = 0.05 * step / np.linalg.norm(step)
+    drift_plain = abs(backend.volume(bar + step)[0] - 1.0)
+    tangent = step - (normal @ step) / (normal @ normal) * normal
+    trial = bar + tangent
+    drift_tangent = abs(backend.volume(trial)[0] - 1.0)
+    for _ in range(2):
+        fraction, gradient = backend.volume(trial)
+        trial = trial - (fraction - 1.0) / (gradient @ normal) * normal
+    assert drift_tangent < drift_plain
+    assert abs(backend.volume(trial)[0] - 1.0) < 1.0e-6

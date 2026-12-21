@@ -141,3 +141,23 @@ def test_a_step_that_helps_only_the_optimization_mesh_is_not_retained():
     for (w, b), (v, c) in zip(result.params, BAR):
         np.testing.assert_array_equal(np.asarray(w), np.asarray(v))
         np.testing.assert_array_equal(np.asarray(b), np.asarray(c))
+
+
+# ---- Thrust 4, step 2a: equal volume ---------------------------------------------------------
+
+@needs_ftetwild
+@pytest.mark.cuda
+def test_in_equal_volume_mode_every_trial_keeps_the_bars_volume():
+    """Six evaluations on a quadratic 5 mm mesh. Every trial the optimizer simulates has the
+    bar's volume to within the tolerance (the step is tangent to the constant-volume surface
+    and the trial is put back on it), the run still climbs, and the returned shape's mesh,
+    made afresh, has the bar's volume too."""
+    options = optimize_geometry.Options(edge_length=5.0, quadratic=True, updates=4, evaluations=6, equal_volume=True)
+    result = optimize_geometry.optimize_geometry(CONFIG, BAR, _control(), options, log=lambda *_: None)
+    for row in result.history:
+        assert abs(row["volume"] - result.history[0]["volume"]) < 0.25 * options.volume_tolerance, row
+        assert not any("volume" in violation for violation in row["violations"])
+    accepted = [row for row in result.history if row["accepted"] and row["note"] == "trial"]
+    assert accepted and accepted[0]["merit"] > result.history[0]["merit"]
+    built = tetmesh.build_specimen(CONFIG, result.params, edge_length=5.0, dt=options.dt, quadratic=True)
+    assert abs(tetmesh.tet_volumes(built.points, built.tets).sum() / CONFIG.bar_volume - 1.0) < options.volume_tolerance

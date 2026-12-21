@@ -14,6 +14,7 @@ design, able to follow the design at fixed connectivity):
       design's own soft constraints (volume, envelope, feature size, regularity), each aimed a
       little inside its hard limit.
     * ``report(design) -> constraints.GeometryReport``: the mesh-free hard checks.
+    * ``volume(design) -> (fraction of the bar's volume, gradient)``: for equal-volume mode.
     * ``design_of(native)`` / ``native(design)``: between the flat vector of design variables
       the optimizer works in and whatever the representation stores (network weights, control
       points).
@@ -110,6 +111,7 @@ class NeuralSDF:
         template = sdf.init_params(config, jax.random.PRNGKey(0)) if template is None else template
         flat, self._unravel = ravel_pytree(template)
         self.size = int(flat.shape[0])
+        self._volume = None
 
     # ---- design variables --------------------------------------------------------------------
 
@@ -139,15 +141,33 @@ class NeuralSDF:
     def report(self, design: np.ndarray) -> constraints.GeometryReport:
         return constraints.check_geometry(constraints.field_of(self.frame, self.native(design)), self.frame)
 
+    def volume(self, design: np.ndarray) -> tuple[float, np.ndarray]:
+        """Volume as a fraction of the bar's, and its gradient in the design variables.
+
+        The same smoothed count on the same 0.5 mm grid as the hard check (``report``), so a
+        design put on the bar's volume here passes that check. (A 1 mm grid disagreed with it
+        by more than 1% on the irregular fields a long step produces.) Relative to the count
+        of the bar's own field, 0.15% under the exact volume, so that the bar measures 1.
+        """
+        if self._volume is None:
+            config = self.frame
+            count = lambda params: constraints.field_volume(constraints.field_of(config, params), config, 0.5)
+            reference = float(count(sdf.init_params(config, jax.random.PRNGKey(0))))
+            self._volume = jax.jit(jax.value_and_grad(lambda params: count(params) / reference))
+        value, gradient = self._volume(self.native(design))
+        return float(value), np.asarray(ravel_pytree(gradient)[0])
+
     def penalties(self, options):
         """``penalty(design) -> (value, gradient in the design variables)``: the weighted
         penalties on the field, each aimed inside its limit by ``options``' margins."""
         config = self.frame
+        limits = options.hard_limits
+        # In equal-volume mode the band is narrower than the usual margin: keep the inner band
+        # a third of the way in from each end.
+        margin = min(options.volume_margin, (limits.volume_high - limits.volume_low) / 3.0)
         inner = dataclasses.replace(
-            options.limits,
-            volume_low=options.limits.volume_low + options.volume_margin,
-            volume_high=options.limits.volume_high - options.volume_margin,
-            minimum_feature=options.limits.minimum_feature + options.feature_margin)
+            limits, volume_low=limits.volume_low + margin, volume_high=limits.volume_high - margin,
+            minimum_feature=limits.minimum_feature + options.feature_margin)
 
         def total(params, probes, key):
             shape = constraints.field_of(config, params)
