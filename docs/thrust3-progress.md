@@ -18,14 +18,14 @@ control is tuned until an earlier result survives it.
 | 1c | Tangent, pull and rest-position derivative on quadratic tets; suites off and on | **done** (diff-vbd `02c5b21`) |
 | 2 | Convergence of the information itself | **done** (`009ceb4`): converged at nu = 0.45 with quadratic tets at 2.5 mm; not at 0.49 |
 | 3 | Gradient against independent remeshing | done |
-| 4 | Validation meshes inside the optimizer | next |
-| 5 | Volume control: equal-volume mode, thickened-bar and w(z) baselines | |
-| 6 | Limits made physical: nonlocal stretch, interface measure, check resolutions | |
-| 7 | Redo the designs on the trustworthy objective | |
-| 8 | Sensitivity to noise and material assumptions | |
-| 9 | Model-form check | |
-| 10 | Expressivity: capacity and accessibility | |
-| 11 | Demo, README and the record | |
+| 4 | Validation meshes inside the optimizer | done |
+| 5 | Volume control: equal-volume mode, thickened-bar and w(z) baselines | carried into Thrust 4 (its steps 2, 3) |
+| 6 | Limits made physical: nonlocal stretch, interface measure, check resolutions | carried into Thrust 4 (step 2) |
+| 7 | Redo the designs on the trustworthy objective | carried into Thrust 4 (steps 5, 10) |
+| 8 | Sensitivity to noise and material assumptions | deferred |
+| 9 | Model-form check | deferred |
+| 10 | Expressivity: capacity and accessibility | deferred |
+| 11 | Demo, README and the record | carried into Thrust 4 (step 11) |
 
 Branch `thrust3-objective`, cut from `thrust2-geometry` at `52c23a3`. Submodule on
 `experiment-design` at `18b1693`.
@@ -427,3 +427,70 @@ the pre-revamp `tests/test_fem_engine.py` and `tests/test_materials.py`, which r
 `tests/baselines/fem_engine.npz` and its like: git-ignored files that are absent on this
 machine. They are unrelated to Thrusts 1 to 3 and were not part of earlier "whole suite"
 counts (those ran the experiment-design and geometry-design files).
+
+## Step 4: validation meshes inside the optimizer (done)
+
+Code: `geometry_design/optimize_geometry.py` (`Options.quadratic`, `validation_meshes`,
+`validation_edge_length`, `validation_every`, `validation_patience`; `Validation`,
+`validate`, `retains`; the `validator` argument; `ratio` in the history; CLI `--quadratic`,
+`--damping`, `--validation-*`), `constraints.trajectory_stretch` and `max_principal_stretch`
+on ten-node meshes (corner tets: the affine part of the element), `codesign` passes
+`quadratic` through. Record of the short run: `docs/figures/thrust3_validation_run.json`.
+
+**What it does.** The optimization mesh (gradients, the merit test of each step) is
+unchanged. Every `validation_every` accepted steps, and once at the end, the current field
+is meshed afresh `validation_meshes` times at `validation_edge_length` and assessed against
+every hard limit; the shape replaces the retained one only if its mean log det over those
+meshes is higher than the retained one's and no limit is broken on any of them. After
+`validation_patience` validations in a row that kept nothing, the run stops. What is
+returned is the retained shape. Selection on a noisy mean is biased upward, so a finished
+design is still assessed afresh afterwards.
+
+**The step regularization (step 3's finding).** Four runs of 14 evaluations on a quadratic
+5 mm mesh, Thrust 1's trajectory, differing only in the damping of the shape-space metric:
+
+| damping | log det, start to end | gain | realized / predicted gain of the first trials |
+|---|---|---|---|
+| 1e-3 (Thrust 2) | 28.72 to 29.29 | +0.56 | 0.90, -0.10, 0.45, 1.28, 0.60 |
+| 1e-2 | 28.87 to 29.76 | +0.89 | 0.91, 1.22, 0.88, 1.09 |
+| 1e-1 | 28.59 to 29.62 | +1.03 | 0.90, 1.20, 1.14, 0.42 |
+| 1 | 28.88 to 29.51 | +0.62 | 0.91, 0.84, 1.05 |
+
+Each run is on its own 5 mm meshes (the starts alone differ by 0.28), so only the size of
+the gains means anything. From 1e-2 up the gradient predicts the steps until the volume
+band's edge is reached (108%), where the ratios collapse because the field penalty is not
+in the linear prediction's range. Default damping is now **1e-2**. The travel of the next
+step also follows the ratio (below 0.25: halve; below 0.5: do not grow).
+
+**The check.**
+
+- *A step that helps only the optimization mesh is not retained*:
+  `test_a_step_that_helps_only_the_optimization_mesh_is_not_retained` (GPU): the
+  optimization mesh accepts two steps, a validator that reports each later shape as worse
+  refuses both, the run stops after two refusals and returns the starting weights exactly.
+  `test_a_shape_is_retained_only_if_its_validation_mean_rose_and_every_limit_holds_there`
+  covers the rule itself, including a higher mean with one mesh over a limit.
+- *Short run* (quadratic 5 mm optimization mesh, 3 validation meshes at 2.5 mm every 3
+  accepted steps, 16 evaluations, Thrust 1's trajectory, 110% volume band): the retained
+  designs' validation log det is 28.423 (sd 0.006), 29.025 (0.002), 29.223 (0.005), 29.298
+  (0.025): non-decreasing, every limit held on all 12 meshes. On the optimization meshes the
+  same shapes read 28.70, 29.23, 29.48, 29.50: 0.2 to 0.3 higher (the known 5 mm offset),
+  the same ordering.
+- *Added cost*: a validation took 244 to 284 s (three meshes; about 88 s each, of which the
+  information evaluation is about 46 s on an idle GPU; another user's jobs were on it),
+  against 27 to 42 s for an optimization evaluation at 5 mm. At one validation per three
+  accepted steps that is about **88 s added per accepted step**, roughly two and a half
+  optimization evaluations: the run above spent 1061 s validating and 608 s optimizing.
+
+Not a result about shapes: this run gained +0.88 on the validation meshes, but at 108% of
+the bar's volume and under Thrust 1's trajectory. Whether a shape beats the bar at equal
+volume is Thrust 4's step 5.
+
+## Hand-over to Thrust 4
+
+Thrust 3 ends here as a loop. Its steps 5, 6, 7 and 11 are carried into
+`docs/thrust4-progress.md` (equal volume and baselines, physical limits, the designs redone,
+demo and README); its steps 8, 9 and 10 (sensitivity to assumptions, model-form check,
+expressivity) are deferred until the user asks for them.
+
+Commit: `5039910`. Whole `tests/` directory: 230 passed, 5 skipped, the 9 known errors (35 min).
