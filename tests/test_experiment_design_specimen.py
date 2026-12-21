@@ -65,3 +65,59 @@ def test_slow_axial_pull_matches_the_uniaxial_prediction():
 
     predicted = uniaxial_force(beam.problem.material, 1.0 + pull / LENGTH, AREA)
     assert abs(force[2] / predicted - 1.0) < 0.05
+
+
+# ---- quadratic (10-node) tets: Thrust 3 ----------------------------------------------------
+
+def test_a_linear_specimen_is_what_it_was():
+    beam = specimen.load_beam(5.0)
+    assert not beam.quadratic and beam.edge_corners is None
+    assert beam.corner_count == beam.rest_positions.shape[0]
+    np.testing.assert_array_equal(beam.corner_tets, np.asarray(beam.problem.mesh.tets))
+
+
+def test_a_quadratic_specimen_adds_a_node_on_every_edge_and_holds_the_faces_whole():
+    linear = specimen.load_beam(5.0)
+    beam = specimen.load_beam(5.0, quadratic=True)
+    rest, tets = beam.rest_positions, np.asarray(beam.problem.mesh.tets)
+    assert beam.quadratic and tets.shape[1] == 10
+    assert beam.corner_count == linear.rest_positions.shape[0]
+    np.testing.assert_array_equal(rest[: beam.corner_count], linear.rest_positions)
+    np.testing.assert_array_equal(beam.corner_tets, np.asarray(linear.problem.mesh.tets))
+    # One mid-edge node per edge of the linear mesh, at the midpoint of its two corners.
+    edges = {tuple(sorted(pair)) for tet in np.asarray(linear.problem.mesh.tets)
+             for pair in ((tet[a], tet[b]) for a in range(4) for b in range(a + 1, 4))}
+    assert len(beam.edge_corners) == len(edges) == rest.shape[0] - beam.corner_count
+    assert {tuple(sorted(pair)) for pair in beam.edge_corners.tolist()} == edges
+    midpoints = 0.5 * (rest[beam.edge_corners[:, 0]] + rest[beam.edge_corners[:, 1]])
+    np.testing.assert_allclose(rest[beam.corner_count:], midpoints, atol=1e-13)
+    # The held regions are the whole faces: every node on z = 0 and on z = 80, mid-edge ones included.
+    np.testing.assert_array_equal(beam.base_vertices, np.flatnonzero(np.abs(rest[:, 2]) < 1e-9))
+    np.testing.assert_array_equal(beam.moving_vertices, np.flatnonzero(np.abs(rest[:, 2] - 80.0) < 1e-9))
+    assert len(beam.base_vertices) > len(linear.base_vertices)
+    np.testing.assert_allclose(beam.moving_center, linear.moving_center, atol=1e-12)
+    # The same body: same mass, to round-off.
+    np.testing.assert_allclose(float(beam.problem.topology.mass.sum()), float(linear.problem.topology.mass.sum()),
+                               rtol=1e-12)
+    assert float(beam.problem.topology.mass.min()) > 0.0
+
+
+def test_a_quadratic_specimen_is_rebuilt_from_its_corners():
+    beam = specimen.load_beam(5.0, quadratic=True)
+    corners = beam.rest_positions[: beam.corner_count].copy()
+    free = np.setdiff1d(np.arange(beam.corner_count), np.concatenate([beam.base_vertices, beam.moving_vertices]))
+    corners[free] += 0.05 * np.random.default_rng(0).normal(size=(len(free), 3))
+    moved = beam.with_rest_positions(corners)
+    assert moved.quadratic and moved.rest_positions.shape == beam.rest_positions.shape
+    np.testing.assert_array_equal(moved.rest_positions[: beam.corner_count], corners)
+    np.testing.assert_array_equal(moved.edge_corners, beam.edge_corners)
+    midpoints = 0.5 * (corners[beam.edge_corners[:, 0]] + corners[beam.edge_corners[:, 1]])
+    np.testing.assert_allclose(moved.rest_positions[beam.corner_count:], midpoints, atol=1e-13)
+    np.testing.assert_array_equal(moved.base_vertices, beam.base_vertices)
+    np.testing.assert_array_equal(moved.moving_vertices, beam.moving_vertices)
+    np.testing.assert_array_equal(np.asarray(moved.problem.mesh.tets), np.asarray(beam.problem.mesh.tets))
+    # All nodes may be given too; the mid-edge ones are then ignored and rebuilt.
+    again = beam.with_rest_positions(np.concatenate([corners, np.zeros((len(beam.edge_corners), 3))]))
+    np.testing.assert_array_equal(again.rest_positions, moved.rest_positions)
+    with pytest.raises(ValueError, match="corner nodes"):
+        beam.with_rest_positions(corners[:-1])
