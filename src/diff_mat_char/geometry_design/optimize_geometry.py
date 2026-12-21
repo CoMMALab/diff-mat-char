@@ -1,12 +1,18 @@
 """Optimize the specimen's shape for a fixed fixture trajectory.
 
-The design is the neural field's weights. The objective is ``log det`` of the Fisher information
+The optimizer does not know how the shape is described. It drives a geometry backend
+(``backend``: design variables, meshes that follow the design, the design's own penalties and
+hard checks); the information adjoint, the merit, the step control and the validation logic
+here are shared by every backend. ``optimize_shape`` and ``assess_design`` take a backend;
+``optimize_geometry`` and ``assess`` are the same for the neural SDF, by its weights.
+
+The objective is ``log det`` of the Fisher information
 of the wrench trajectory about ``(mu, lam)``, with every constraint in it from the first update:
 
 * wrench limits and the stretch limit, as costs carried through the same reverse pass as
   ``log det`` (``information_gradient``), each aimed a little inside its limit;
-* volume band, envelope, minimum feature size and the Eikonal regularizer, as penalties on the
-  field itself (``constraints``), likewise aimed a little inside.
+* the design's own penalties (for the neural SDF: volume band, envelope, minimum feature size
+  and the Eikonal regularizer on the field), likewise aimed a little inside.
 
 Penalties only steer. What decides whether a shape counts is the hard check, ``assess``: the
 mesh-free geometric checks, the wrench and motion limits and the stretch limit, all at their
@@ -41,12 +47,12 @@ from pathlib import Path
 import jax
 import jax.numpy as jnp
 import numpy as np
-from jax.flatten_util import ravel_pytree
 
 from diff_mat_char.experiment_design import information, optimize, sensitivities
 from diff_mat_char.experiment_design.observations import MINI40_SI_40_2, SensorNoise
 from diff_mat_char.experiment_design.trajectory import PoseSpline
-from diff_mat_char.geometry_design import constraints, information_gradient, mesh_motion, sdf, tetmesh
+from diff_mat_char.geometry_design import backend as backends
+from diff_mat_char.geometry_design import constraints, information_gradient, sdf, tetmesh
 
 DESIGNS = Path(__file__).resolve().parents[3] / "assets" / "designs"
 GEOMETRY_PATH = DESIGNS / "geometry_d_optimal.npz"
@@ -137,22 +143,30 @@ def _spline(control, options: Options) -> PoseSpline:
     return PoseSpline(jnp.asarray(control.reshape(-1, 6)), options.duration)
 
 
-def assess(config: sdf.SDFConfig, params, control, options: Options = Options(), *,
-           edge_length: float | None = None, built: tetmesh.GeometrySpecimen | None = None) -> Assessment:
-    """Mesh the field afresh (or use ``built``), run the trajectory, and check every hard limit."""
-    if built is None:
-        built = tetmesh.build_specimen(config, params, edge_length=edge_length or options.edge_length,
-                                       grid_spacing=min(2.5, edge_length or options.edge_length), dt=options.dt,
-                                       quadratic=options.quadratic)
+def assess_design(backend, design, control, options: Options = Options(), *,
+                  edge_length: float | None = None, realization=None) -> Assessment:
+    """Mesh the design afresh (or use ``realization``), run the trajectory, and check every hard limit."""
+    if realization is None:
+        realization = backend.realize(design, edge_length=edge_length or options.edge_length,
+                                      quadratic=options.quadratic, dt=options.dt)
     spline = _spline(control, options)
-    result = sensitivities.tangent_sensitivities(built.specimen, spline)
-    stretch = constraints.trajectory_stretch(built.specimen, spline, config=config)
+    result = sensitivities.tangent_sensitivities(realization.specimen, spline)
+    stretch = constraints.trajectory_stretch(realization.specimen, spline, config=backend.frame)
     info = information.fisher_information(result.jacobian, options.noise)
     usage = np.concatenate([constraints.wrench_usage(result.wrenches, options.rig.wrench),
                             _motion_usage(spline, options)])
-    geometry = constraints.check_geometry(constraints.field_of(config, params), config)
+    geometry = backend.report(design)
     return Assessment(information.log_det(info), info, usage, stretch, geometry,
-                      _violations(geometry, usage, stretch, options), built.points.shape[0])
+                      _violations(geometry, usage, stretch, options), realization.points.shape[0])
+
+
+def assess(config: sdf.SDFConfig, params, control, options: Options = Options(), *,
+           edge_length: float | None = None, built: tetmesh.GeometrySpecimen | None = None) -> Assessment:
+    """``assess_design`` for a neural field given by its weights (``built``: a mesh of it to use)."""
+    backend = backends.NeuralSDF(config, params)
+    design = backend.design_of(params)
+    return assess_design(backend, design, control, options, edge_length=edge_length,
+                         realization=None if built is None else backend.adopt(design, built))
 
 
 # ---- validation: meshes the optimizer did not see --------------------------------------------
@@ -183,12 +197,12 @@ class Validation:
                 "seconds": self.seconds, "edge_length": self.edge_length}
 
 
-def validate(config: sdf.SDFConfig, params, control, options: Options = Options()) -> Validation:
-    """``assess`` on ``options.validation_meshes`` fresh meshes of size ``options.validation_edge_length``."""
+def validate(backend, design, control, options: Options = Options()) -> Validation:
+    """``assess_design`` on ``options.validation_meshes`` fresh meshes of size ``options.validation_edge_length``."""
     started = time.perf_counter()
     log_dets, violations = [], []
     for _ in range(options.validation_meshes):
-        result = assess(config, params, control, options, edge_length=options.validation_edge_length)
+        result = assess_design(backend, design, control, options, edge_length=options.validation_edge_length)
         log_dets.append(result.log_det)
         violations += [v for v in result.violations if v not in violations]
     return Validation(log_dets, violations, time.perf_counter() - started, options.validation_edge_length)
@@ -205,26 +219,19 @@ def retains(best: Validation | None, candidate: Validation) -> bool:
     return candidate.feasible and (best is None or candidate.mean > best.mean)
 
 
-# ---- the field's own penalties --------------------------------------------------------------
-
-def _field_penalty(config: sdf.SDFConfig, options: Options):
-    """``penalty(params, probes, key)``: the weighted penalties on the field, each aimed inside its limit."""
-    inner = dataclasses.replace(
-        options.limits,
-        volume_low=options.limits.volume_low + options.volume_margin,
-        volume_high=options.limits.volume_high - options.volume_margin,
-        minimum_feature=options.limits.minimum_feature + options.feature_margin)
-
-    def penalty(params, probes, key):
-        shape = constraints.field_of(config, params)
-        return (options.volume_weight * constraints.volume_penalty(shape, config, inner)
-                + options.envelope_weight * constraints.envelope_penalty(shape, config)
-                + options.feature_weight * constraints.feature_penalty(shape, config, inner, probes)
-                + options.eikonal_weight * sdf.eikonal_loss(config, params, sdf.sample_envelope(config, key, 2000)))
-    return jax.jit(jax.value_and_grad(penalty)), inner
-
-
 # ---- the optimizer --------------------------------------------------------------------------
+
+@dataclass
+class ShapeResult:
+    """What ``optimize_shape`` returns, for any backend."""
+
+    backend: object
+    design: np.ndarray  # the retained design variables: inside every hard limit
+    best: dict  # its history row
+    history: list[dict]  # every evaluation, accepted or not
+    options: Options
+    validation: Validation | None = None  # of ``design``, when validation meshes were used
+
 
 @dataclass
 class Result:
@@ -238,79 +245,84 @@ class Result:
 
 @dataclass
 class _Point:
-    """One evaluated shape on one mesh: its merit, its gradient in the weights, its record."""
+    """One evaluated design on one mesh: its merit, its gradient in the design variables, its record."""
 
-    params: list
+    design: np.ndarray
     merit: float
-    ascent: np.ndarray  # d merit / d weights, flattened
+    ascent: np.ndarray  # d merit / d design
     row: dict
+    jacobian: np.ndarray | None = None  # d boundary nodes / d design, on this mesh
 
 
 def optimize_geometry(config: sdf.SDFConfig, params, control, options: Options = Options(), *,
                       log=print, checkpoint=None, validator=None) -> Result:
-    """Climb ``log det`` in the field's weights under ``control``, inside every constraint.
+    """``optimize_shape`` for a neural field, by its weights: ``checkpoint`` and ``validator``
+    receive weights, and the result holds them."""
+    backend = backends.NeuralSDF(config, params)
+    result = optimize_shape(
+        backend, backend.design_of(params), control, options, log=log,
+        checkpoint=None if checkpoint is None else (lambda design, row, history: checkpoint(backend.native(design), row, history)),
+        validator=None if validator is None else (lambda design: validator(backend.native(design))))
+    return Result(config, backend.native(result.design), result.best, result.history, options, result.validation)
 
-    ``checkpoint(params, row, history)`` is called at every accepted shape that satisfies every
-    hard limit, so a long run can be stopped and its last such shape used.
 
-    The merit is ``log det`` minus the wrench and stretch costs and the field's penalties. A
+def optimize_shape(backend, design, control, options: Options = Options(), *,
+                   log=print, checkpoint=None, validator=None) -> ShapeResult:
+    """Climb ``log det`` in the backend's design variables under ``control``, inside every constraint.
+
+    ``checkpoint(design, row, history)`` is called at every retained design, so a long run can
+    be stopped and its last such design used.
+
+    The merit is ``log det`` minus the wrench and stretch costs and the design's own penalties. A
     step is the merit's steepest ascent *measured in boundary motion*,
 
         d theta = (J^T J + lambda I)^-1 d merit / d theta,    J = d boundary nodes / d theta,
 
-    so it does not depend on how the network happens to parametrize the shape. Its length is
+    so it does not depend on how the backend happens to parametrize the shape. Its length is
     set by how far the boundary actually travels. A step is kept only if the merit, evaluated
     on the same mesh, went up; otherwise the travel is halved. The travel also follows how well
     the gradient predicted the step (``ratio`` in the history: realized over predicted change of
     the merit): the response is strongly curved along this direction (Thrust 3, step 3), so a
     step that rose by less than a quarter of the prediction is followed by a shorter one.
 
-    With ``options.validation_meshes`` (or a ``validator(params) -> Validation``), what is
+    With ``options.validation_meshes`` (or a ``validator(design) -> Validation``), what is
     returned is the last shape that ``retains`` kept, judged on meshes made afresh from the
     field at the validation size; the run stops after ``validation_patience`` validations in a
     row that kept nothing.
     """
     if validator is None and options.validation_meshes > 0:
         def validator(at):
-            return validate(config, at, control, options)
+            return validate(backend, at, control, options)
     spline = _spline(control, options)
     speed, acceleration = _motion_usage(spline, options)
-    penalty, inner = _field_penalty(config, options)
+    penalty = backend.penalties(options)
     wrench_cost = constraints.wrench_limit_cost(options.rig.wrench, options.wrench_target, options.wrench_weight)
-    key = jax.random.PRNGKey(0)  # one fixed sample for the Eikonal term: the merit is deterministic
-    _, unravel = ravel_pytree(params)
+    design = np.asarray(design, dtype=np.float64)
     size = options.edge_length
     history: list[dict] = []
     state = {"meshes": 0}
 
     def remesh(at):
-        built = tetmesh.build_specimen(config, at, edge_length=size, grid_spacing=min(2.5, size), dt=options.dt,
-                                       quadratic=options.quadratic)
-        motion = mesh_motion.MeshMotion(config, at, built.points, built.tets, built.boundary_vertices)
+        realization = backend.realize(at, edge_length=size, quadratic=options.quadratic, dt=options.dt)
         state["meshes"] += 1
         # The stretch limit applies to the designable part (``constraints.designable_tets``).
-        limited = built.tets[constraints.designable_tets(config, built.points, built.tets)]
-        return built, motion, constraints.stretch_cost(limited, options.stretch_target, options.stretch_weight), limited
+        limited = realization.tets[constraints.designable_tets(backend.frame, realization.points, realization.tets)]
+        return realization, constraints.stretch_cost(limited, options.stretch_target, options.stretch_weight), limited
 
     def evaluate(at, mesh, note) -> _Point | None:
-        """The merit and its gradient at ``at`` on ``mesh``; ``None`` if the shape cannot be simulated."""
-        built, motion, stretch_cost, limited = mesh
+        """The merit and its gradient at ``at`` on ``mesh``; ``None`` if the design cannot be simulated."""
+        realization, stretch_cost, limited = mesh
         started = time.perf_counter()
         try:
-            nodes = motion.positions(at)
+            nodes = realization.nodes(at)
             gradient = information_gradient.log_det_shape_gradient(
-                built.specimen.with_rest_positions(nodes), spline, noise=options.noise,
+                realization.specimen.with_rest_positions(nodes), spline, noise=options.noise,
                 wrench_cost=wrench_cost, state_cost=stretch_cost)
         except (RuntimeError, FloatingPointError) as error:
             log(f"    not evaluated ({type(error).__name__}: {str(error)[:100]})")
             return None
-        shape = constraints.field_of(config, at)
-        probes = constraints.feature_probes(shape, config, inner)
-        # Padded with copies of its last point (deep in the mounting block, where the penalty is
-        # zero) to a multiple of 4096, so the compiled penalty is reused from call to call.
-        probes = jnp.concatenate([probes, jnp.repeat(probes[-1:], -len(probes) % 4096, axis=0)])
-        penalty_value, penalty_gradient = penalty(at, probes, key)
-        geometry = constraints.check_geometry(shape, config)
+        penalty_value, penalty_gradient = penalty(at)
+        geometry = backend.report(at)
         usage = np.concatenate([constraints.wrench_usage(gradient.wrenches, options.rig.wrench),
                                 [speed, acceleration]])
         stretch = constraints.max_principal_stretch(nodes, limited, gradient.positions)
@@ -323,7 +335,7 @@ def optimize_geometry(config: sdf.SDFConfig, params, control, options: Options =
             "field_penalty": float(penalty_value), "usage": float(usage.max()), "stretch": float(stretch),
             "volume": geometry.volume_fraction, "feature": geometry.minimum_feature,
             "envelope_margin": geometry.envelope_margin, "eikonal": geometry.eikonal,
-            "travel": motion.travel(nodes), "violations": violations, "accepted": False,
+            "travel": realization.travel(nodes), "violations": violations, "accepted": False,
             "seconds": time.perf_counter() - started,
         }
         history.append(row)
@@ -332,12 +344,8 @@ def optimize_geometry(config: sdf.SDFConfig, params, control, options: Options =
             f"use {row['usage']:.3f}  stretch {stretch:.3f}  volume {100 * row['volume']:.1f}%  "
             f"feature {row['feature']:.1f}  travel {row['travel']:.2f}  {row['seconds']:.0f} s"
             + ("" if not violations else f"  VIOLATES: {'; '.join(violations)}"))
-        on_boundary = motion.boundary_cotangent(gradient.rest_gradient)
-        jacobian = motion.boundary_jacobian(at)
-        ascent = jacobian.T @ on_boundary.reshape(-1) - np.asarray(ravel_pytree(penalty_gradient)[0])
-        point = _Point(at, merit, ascent, row)
-        point.jacobian = jacobian
-        return point
+        ascent = realization.pull(at, gradient.rest_gradient) - penalty_gradient
+        return _Point(at, merit, ascent, row, realization.motion_jacobian(at))
 
     def direction(point: _Point) -> np.ndarray:
         """Steepest ascent of the merit in the metric of boundary motion (regularized)."""
@@ -346,21 +354,20 @@ def optimize_geometry(config: sdf.SDFConfig, params, control, options: Options =
         damping = options.damping * np.trace(gram) / gram.shape[0] + 1e-30
         return np.linalg.solve(gram + damping * np.eye(gram.shape[0]), point.ascent)
 
-    def trial_along(point: _Point, step: np.ndarray, motion, travel: float, ceiling: float):
-        """``(point moved along step, the multiple of step taken)``, sized so that the boundary
+    def trial_along(point: _Point, step: np.ndarray, realization, travel: float, ceiling: float):
+        """``(design moved along step, the multiple of step taken)``, sized so that the boundary
         travels ``travel`` mm in this update (measured) and the multiple stays under ``ceiling``;
         ``None`` when the mesh cannot follow even a tenth of that travel."""
-        flat = np.asarray(ravel_pytree(point.params)[0])
-        before = motion.positions(point.params, check=False)[motion.boundary]
+        before = realization.nodes(point.design, check=False)[realization.boundary]
         predicted = float(np.linalg.norm((point.jacobian @ step).reshape(-1, 3), axis=1).max())
         if not predicted > 0.0:
             return None
         scale = min(travel / predicted, ceiling)
         for _ in range(8):
-            trial = unravel(jnp.asarray(flat + scale * step))
+            trial = point.design + scale * step
             try:
-                after = motion.positions(trial)[motion.boundary]
-            except mesh_motion.MeshMotionError:
+                after = realization.nodes(trial)[realization.boundary]
+            except backends.MotionError:
                 scale *= 0.5
                 continue
             moved = float(np.linalg.norm(after - before, axis=1).max())
@@ -377,13 +384,13 @@ def optimize_geometry(config: sdf.SDFConfig, params, control, options: Options =
         if candidate.row["violations"]:
             return
         if validator is None:
-            retained["shape"] = (candidate.params, candidate.row)
+            retained["shape"] = (candidate.design, candidate.row)
         else:
             if retained["shape"] is not None and retained["since"] < options.validation_every:
                 return
             if "validation" in candidate.row:  # the same shape, already judged (a remesh)
                 return
-            found = validator(candidate.params)
+            found = validator(candidate.design)
             retained["since"] = 0
             candidate.row["validation"] = found.record()
             kept = retains(retained["validation"], found)
@@ -397,15 +404,15 @@ def optimize_geometry(config: sdf.SDFConfig, params, control, options: Options =
             if not kept:
                 retained["failures"] += 1
                 return
-            retained["shape"], retained["validation"], retained["failures"] = (candidate.params, candidate.row), found, 0
+            retained["shape"], retained["validation"], retained["failures"] = (candidate.design, candidate.row), found, 0
         if checkpoint is not None:
             checkpoint(*retained["shape"], history)
 
     def exhausted() -> bool:
         return validator is not None and retained["failures"] >= options.validation_patience
 
-    mesh = remesh(params)
-    point = evaluate(params, mesh, "start")
+    mesh = remesh(design)
+    point = evaluate(design, mesh, "start")
     if point is None:
         raise RuntimeError("the starting shape could not be simulated")
     point.row["accepted"] = True
@@ -416,7 +423,7 @@ def optimize_geometry(config: sdf.SDFConfig, params, control, options: Options =
     ceiling = np.inf  # half the multiple of the step that was last refused from this point
     while updates < options.updates and len(history) < options.evaluations and not exhausted():
         step = direction(point)
-        found = trial_along(point, step, mesh[1], travel, ceiling)
+        found = trial_along(point, step, mesh[0], travel, ceiling)
         candidate = evaluate(found[0], mesh, "trial") if found is not None else None
         if candidate is not None:
             predicted = float(point.ascent @ step) * found[1]
@@ -432,8 +439,8 @@ def optimize_geometry(config: sdf.SDFConfig, params, control, options: Options =
             elif ratio < 0.25:
                 travel *= 0.5
             if point.row["travel"] > options.remesh_travel * size - largest:
-                mesh = remesh(point.params)
-                moved = evaluate(point.params, mesh, "remeshed")
+                mesh = remesh(point.design)
+                moved = evaluate(point.design, mesh, "remeshed")
                 if moved is None:
                     break
                 if "validation" in point.row:
@@ -449,8 +456,8 @@ def optimize_geometry(config: sdf.SDFConfig, params, control, options: Options =
                 log("  no uphill step of any useful size on a fresh mesh: stopping")
                 break
             # Perhaps the mesh, not the shape, is what stands in the way: try once on a new one.
-            mesh = remesh(point.params)
-            moved = evaluate(point.params, mesh, "remeshed")
+            mesh = remesh(point.design)
+            moved = evaluate(point.design, mesh, "remeshed")
             if moved is None:
                 break
             if "validation" in point.row:
@@ -463,7 +470,7 @@ def optimize_geometry(config: sdf.SDFConfig, params, control, options: Options =
     if retained["shape"] is None:
         raise RuntimeError("no accepted shape satisfied every constraint"
                            + (" on the validation meshes" if validator is not None else ""))
-    return Result(config, retained["shape"][0], retained["shape"][1], history, options, retained["validation"])
+    return ShapeResult(backend, retained["shape"][0], retained["shape"][1], history, options, retained["validation"])
 
 
 def compare_with_bar(config: sdf.SDFConfig, params, control, options: Options = Options(), *,
