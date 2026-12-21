@@ -19,7 +19,9 @@ periodic remeshing**.
 |---|------|-------|
 | 0 | Close out Thrust 3's step 4 (validation meshes); cut `thrust4-representations` | **done** (`5039910`, `3711863` on `thrust3-objective`) |
 | 1 | Representation-independent optimizer; neural SDF behind the interface | **done** (`5c93a8d`) |
-| 2 | Equal volume and equal safety for every backend (nonlocal stretch, interface measure, check resolutions) | next |
+| 2a | Equal-volume mode (volume held at the bar's, for every backend) | **done** (`7f55bab`) |
+| 2b | A stretch measure that converges everywhere (averaged over a fixed radius) and a fixture-interface measure | next |
+| 2c | Resolution of the connectivity and feature-size checks, stated and tested | |
 | 3 | Parametric backend: spline cross-sections a(z), b(z), cx(z), cy(z), psi(z) | |
 | 4 | Free-form-deformation backend | |
 | 5 | Shape designs on the trustworthy objective, three backends, equal volume | |
@@ -93,6 +95,19 @@ Submodule `external/diff-vbd`: branch `experiment-design`.
   `tetmesh.tetrahedralize` to record or replay its output: the script used was
   `/tmp/claude-1010/s/547435053164/scratchpad/work/replay.py` (scratch; rewrite if gone).
 
+- From step 2a: **equal volume is `Options(equal_volume=True)`** (CLI `--equal-volume`). A
+  backend must offer `volume(design) -> (fraction of the bar's volume, gradient)`, in the
+  SAME measure as its hard check's `volume_fraction` (a different grid disagreed by over 1%
+  on irregular fields and let trials through at 98.7%). `Options.hard_limits` is what
+  `_violations` and the penalties use; `Options.limits` is the user's band. The neural
+  field's hard-check volume reads 0.15% under the exact volume for the bar (99.85%); mesh
+  volumes are the independent measure (`tetmesh.tet_volumes`).
+- **A first sign, not a claim:** at equal volume the neural shape still climbs. Two runs of
+  14 evaluations on quadratic 5 mm meshes under Thrust 1's trajectory: 28.83 to 29.17 and
+  28.66 to 29.30 (optimization meshes, single meshes, 5 mm noise about 0.13). With the 110%
+  band the same budget gave 28.70 to 29.50. So roughly two thirds of the early gain is not
+  volume. Step 5 measures it properly.
+
 ## Step 0: Thrust 3's step 4 closed out (done)
 
 Details, numbers and tests are in `docs/thrust3-progress.md` ("Step 4" and "Hand-over to
@@ -132,3 +147,38 @@ from itself: within solver repeatability.
 
 **Check 2: the suite.** 235 passed, 5 skipped, the 9 known errors (31 min): the 230 of
 before, unchanged, plus the 5 new tests.
+
+## Step 2a: equal-volume mode (done)
+
+Code: `optimize_geometry.Options.equal_volume`, `volume_tolerance` (0.5%), `hard_limits`;
+in `optimize_shape`, `direction` returns the ascent within the tangent of the
+constant-volume surface (in the boundary-motion metric) and the metric's shortest
+volume-changing direction, and `at_bar_volume` puts every trial back on the bar's volume by
+Newton steps along it before it is simulated; `backend.NeuralSDF.volume`. "Enforced like the
+other limits": the narrowed band is a hard limit in `assess_design` and on validation
+meshes, and the field's volume penalty acts inside it; the tangent step and the restoration
+are what keep the optimizer from spending its trials on rejected volumes.
+
+**Check: equal-volume designs measure within 0.5% of the bar's volume.**
+
+- Mesh volume over the bar's exact volume, fresh quadratic meshes: the bar 1.00000 (three
+  2.5 mm meshes and one 5 mm); the design of a 14-evaluation equal-volume run 0.99930,
+  0.99933, 0.99925 at 2.5 mm and 0.99887 at 5 mm: **0.07% under, against 0.5% allowed.**
+- Inside a run (second run, after the fix below): every one of 15 evaluations within 9e-5
+  of the starting volume in the hard check's measure; all 9 trials accepted; realized over
+  predicted gain 0.84 to 1.18 for the first six, then 0.49, 0.23, 0.68.
+
+**What the first attempt got wrong.** The restoration measured volume on a 1 mm grid, the
+hard check on a 0.5 mm grid. On the irregular fields that long steps produce the two differ
+by more than 1%: trials were simulated at 99.3%, 99.3% and (in the test) 98.7% of the bar's
+volume, each flagged by the hard check and rejected. Found by
+`test_in_equal_volume_mode_every_trial_keeps_the_bars_volume`, whose bound (a quarter of the
+tolerance) was set after seeing that properly restored trials stay within 5e-4. Fixed by
+using the hard check's own measure.
+
+Tests: `tests/test_geometry_design_backend.py` (+3: the bar measures 1 and the volume
+gradient matches finite differences; the narrowed band; tangent step plus restoration),
+`tests/test_geometry_design_optimize.py` (+1, GPU, the run above in small). Suite before the
+measure fix: 238 passed, 1 failed (that test), 5 skipped, the 9 known errors; after the fix
+the four volume tests were rerun and pass (the full suite was not rerun for that one
+function).
