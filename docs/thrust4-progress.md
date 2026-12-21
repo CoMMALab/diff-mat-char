@@ -20,8 +20,8 @@ periodic remeshing**.
 | 0 | Close out Thrust 3's step 4 (validation meshes); cut `thrust4-representations` | **done** (`5039910`, `3711863` on `thrust3-objective`) |
 | 1 | Representation-independent optimizer; neural SDF behind the interface | **done** (`5c93a8d`) |
 | 2a | Equal-volume mode (volume held at the bar's, for every backend) | **done** (`7f55bab`) |
-| 2b | A stretch measure that converges everywhere (averaged over a fixed radius) and a fixture-interface measure | next |
-| 2c | Resolution of the connectivity and feature-size checks, stated and tested | |
+| 2b | A stretch measure that converges everywhere (averaged over a fixed radius) and a fixture-interface measure | **done** (`a0d6d3b`): shear and traction converge; stretch and peel still drift by 0.4% and 3.6% per refinement |
+| 2c | Resolution of the connectivity and feature-size checks, stated and tested | next |
 | 3 | Parametric backend: spline cross-sections a(z), b(z), cx(z), cy(z), psi(z) | |
 | 4 | Free-form-deformation backend | |
 | 5 | Shape designs on the trustworthy objective, three backends, equal volume | |
@@ -49,6 +49,15 @@ Submodule `external/diff-vbd`: branch `experiment-design`.
 - Constraint values: minimum feature 4 mm, volume band, envelope, largest principal stretch
   1.5, the rig limits, the noise model. See "Assumptions carried over" in
   `docs/thrust3-progress.md`.
+- **New in step 2b, all three to be confirmed:**
+  * the averaging radius of the safety measures, **5 mm** (a quarter of the bar's width;
+    chosen because the working mesh resolves it, not from material data);
+  * nonlocal stretch limit **1.5**, everywhere including the mounting zones (the same number
+    as the pointwise limit it supplements);
+  * peel and shear traction limits on the bonded faces, **0.65 MPa each** (half the Young's
+    modulus; there is no bond-strength data behind this). The bar under its best
+    trajectory reaches peel 0.56 to 0.58 MPa and shear 0.53 to 0.54 MPa: 86% to 89% and 83%
+    of these limits, so the limits are not far above what the bar already does.
 - Thrust 3 continued past the non-convergence of log det at nu = 0.49 because the design
   Poisson ratio is 0.45, where it converged. The user may overrule this.
 
@@ -107,6 +116,23 @@ Submodule `external/diff-vbd`: branch `experiment-design`.
   28.66 to 29.30 (optimization meshes, single meshes, 5 mm noise about 0.13). With the 110%
   band the same budget gave 28.70 to 29.50. So roughly two thirds of the early gain is not
   volume. Step 5 measures it properly.
+
+- From step 2b: `geometry_design/safety.py` has the mesh-convergent measures
+  (`SafetyMeasures(specimen).over(positions)`, `trajectory_safety`); every
+  `assess_design` (so every validation mesh) computes them and judges them as hard limits
+  (`Limits.max_nonlocal_stretch`, `max_peel`, `max_shear`; `Assessment.safety`).
+  **The optimizer is not steered by them**: its costs are still the wrench cost and the
+  pointwise stretch of the designable part; a design that breaks a new limit is only
+  refused at validation. If step 5's runs lose designs that way, add costs then.
+  **Residual mesh dependence to carry as uncertainty**: from 2.5 to 1.8 mm the bar's nonlocal
+  stretch rises 0.006 and its peel 0.020 MPa (3.6%), and the peel increments are not
+  shrinking; a design at 97% of the peel limit on the working mesh may be over it on a
+  finer one. The comparison between designs on one mesh size is unaffected.
+- Equal-volume restoration (corrected after 2a): each Newton step uses the metric's shortest
+  volume-changing direction at the current point, and a trial that cannot be put on the
+  bar's volume is refused and the step shortened. With a direction fixed at the start, about
+  one run in three simulated a trial at 99.0% to 99.3% volume (always rejected by the hard
+  check, never kept).
 
 ## Step 0: Thrust 3's step 4 closed out (done)
 
@@ -168,6 +194,11 @@ are what keep the optimizer from spending its trials on rejected volumes.
   of the starting volume in the hard check's measure; all 9 trials accepted; realized over
   predicted gain 0.84 to 1.18 for the first six, then 0.49, 0.23, 0.68.
 
+**Correction (found while finishing step 2b).** The explanation below was incomplete: after
+the measure was made consistent the test still failed once in the next full suite run (a
+trial at 99.0%). The second cause was the restoration's fixed direction; see step 2b's
+record and the note above. With both fixed the test passed three times out of three.
+
 **What the first attempt got wrong.** The restoration measured volume on a 1 mm grid, the
 hard check on a 0.5 mm grid. On the irregular fields that long steps produce the two differ
 by more than 1%: trials were simulated at 99.3%, 99.3% and (in the test) 98.7% of the bar's
@@ -182,3 +213,74 @@ gradient matches finite differences; the narrowed band; tangent step plus restor
 measure fix: 238 passed, 1 failed (that test), 5 skipped, the 9 known errors; after the fix
 the four volume tests were rerun and pass (the full suite was not rerun for that one
 function).
+
+## Step 2b: safety measures that hold everywhere (done; two of four converge)
+
+Code: new `geometry_design/safety.py` (`SafetyMeasures`, `Safety`, `trajectory_safety`,
+`refinement_study`, CLI `python -m diff_mat_char.geometry_design.safety [--summarize]`);
+`constraints.Limits.max_nonlocal_stretch`, `max_peel`, `max_shear`;
+`optimize_geometry.assess_design` computes the measures from one extra rollout and
+`_violations` judges them; `Assessment.safety`. Record: `docs/figures/thrust4_safety.json`
+(all three attempts, tagged by `radius` and `traction_from`). Tests:
+`tests/test_geometry_design_safety.py` (9): the element-mean deformation gradient is exact
+on four- and ten-node tets (affine and quadratic fields), the averaging operator, a
+homogeneous deformation gives its own stretch and its own traction `P N` away from the rim,
+nothing at rest, and the limits as hard violations.
+
+**The measures.**
+
+- *Nonlocal stretch*: element-mean deformation gradients averaged by rest volume over the
+  ball of radius R around each element centroid; largest principal stretch of the average,
+  over every element (mounting zones included) and every step.
+- *Interface traction*: at each node of a bonded face, `sum_a w_a f_a / sum_a w_a A_a` with
+  `f_a = dE/dx_a` the reaction force of held node a, `A_a` the face integral of its shape
+  function and `w` a cone of radius R. By virtual work the numerator is exactly the integral
+  of the traction against the mesh's interpolant of `w`. Peel = largest normal part pulling
+  the specimen off a fixture, shear = largest tangential part, both faces, all steps.
+
+**The check: the bar under its best trajectory, three fresh quadratic meshes per size.**
+
+Final definition (R = 5 mm, reactions):
+
+| size | nonlocal stretch | peel MPa | shear MPa | traction MPa | pointwise stretch, all tets | pointwise, designable |
+|---|---|---|---|---|---|---|
+| 5 mm | 1.3632 +- 0.0035 | 0.5409 +- 0.0133 | 0.4816 +- 0.0261 | 0.7010 +- 0.0267 | 1.5108 +- 0.0084 | 1.4052 +- 0.0189 |
+| 3.5 mm | 1.3760 +- 0.0064 | 0.5437 +- 0.0024 | 0.5275 +- 0.0079 | 0.7674 +- 0.0083 | 1.5691 +- 0.0143 | 1.4139 +- 0.0121 |
+| 2.5 mm | 1.3817 +- 0.0020 | 0.5605 +- 0.0001 | 0.5416 +- 0.0080 | 0.7853 +- 0.0102 | 1.5975 +- 0.0004 | 1.4118 +- 0.0025 |
+| 1.8 mm | 1.3875 +- 0.0009 | 0.5805 +- 0.0006 | 0.5274 +- 0.0164 | 0.7668 +- 0.0151 | 1.6483 +- 0.0062 | 1.4090 +- 0.0011 |
+| change 2.5 to 1.8 | +0.0058 (2.9 sd) | +0.0200 (32 sd) | -0.0142 (0.9 sd) | -0.0185 (1.2 sd) | +0.0508 (8.2 sd) | -0.0029 (1.1 sd) |
+
+("sd" = the larger of the two sizes' standard deviations over three meshes.)
+
+- **Shear and traction magnitude pass**: they change by about one sd.
+- **Nonlocal stretch does not pass as stated**: +0.0058 (0.4%) is 2.9 sd, with an sd of only
+  0.002. It is nine times steadier than the pointwise stretch over all tets (+0.051), and
+  its increments shrink (0.013, 0.006, 0.006).
+- **Peel does not pass**: +0.020 MPa (3.6%), increments 0.003, 0.017, 0.020: not shrinking.
+  The traction is singular at the rim of a bonded face and the largest cone average sits at
+  the rim, where the cone's support is cut by the face's edge. Not established to converge.
+
+No further tuning: the result stands as measured, and the two drifts are carried as an
+uncertainty on those limits (see "What the next iteration must know").
+
+**The two earlier attempts** (kept in the record):
+
+1. R = 2 mm, traction from the stress of the elements behind the face at their mean
+   deformation gradient. Change 2.5 to 1.8 mm: stretch +0.011 (6 sd), peel +0.016 (4.7 sd),
+   shear +0.188 (19 sd), traction +0.316 (9 sd). R was smaller than every mesh but the
+   finest, so the averages covered one element and followed the element size.
+2. R = 5 mm, same traction: stretch +0.006, peel +0.004 (0.8 sd), shear +0.042 (2.1 sd),
+   traction +0.090 (2.6 sd), not monotonic (shear 0.460, 0.442, 0.484). Replaced the
+   traction by the reaction-force form, which cured shear and magnitude; peel, which looked
+   converged here, turned out to be the measure that drifts once computed exactly.
+
+**The limits, as assumptions**: see "Assumptions for the user to confirm". Under them the
+bar is feasible under both trajectories (quadratic 5 mm: Thrust 1's trajectory, stretch
+1.331, peel 0.491, shear 0.370; its best trajectory, 1.373, 0.523, 0.505).
+
+**Equal-volume restoration corrected** (a regression from 2a found by the suite): see the
+note under "What the next iteration must know".
+
+Suite before the restoration fix: 247 passed, 1 failed (the equal-volume test, 99.0%), 5
+skipped, the 9 known errors. After the fix: the equal-volume test passed three times
+running, and the full suite gave 248 passed, 5 skipped, the 9 known errors (43 min).
