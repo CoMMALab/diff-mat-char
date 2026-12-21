@@ -16,8 +16,8 @@ control is tuned until an earlier result survives it.
 | 1a | Quadratic tets, JAX form, and the locking benchmark | **done** (diff-vbd `6a610ce`) |
 | 1b | Quadratic tets in the megakernel (step, assembly, coarse space, linear solves) | **done** (diff-vbd `02c5b21`) |
 | 1c | Tangent, pull and rest-position derivative on quadratic tets; suites off and on | **done** (diff-vbd `02c5b21`) |
-| 2 | Convergence of the information itself | next |
-| 3 | Gradient against independent remeshing | |
+| 2 | Convergence of the information itself | **done** (`009ceb4`): converged at nu = 0.45 with quadratic tets at 2.5 mm; not at 0.49 |
+| 3 | Gradient against independent remeshing | next |
 | 4 | Validation meshes inside the optimizer | |
 | 5 | Volume control: equal-volume mode, thickened-bar and w(z) baselines | |
 | 6 | Limits made physical: nonlocal stretch, interface measure, check resolutions | |
@@ -83,6 +83,27 @@ replace or measure several of them.
 
 ## What the next iteration must know
 
+- **THE WORKING MESH (from step 2): quadratic tets on a 2.5 mm fTetWild mesh** (about 26,000
+  nodes for the bar). It is the coarsest size whose log det is within noise of the finest
+  one run (1.8 mm, about 103,000 nodes). Every assessment and every comparison between
+  designs from here on is on quadratic tets at 2.5 mm, with "one finer" meaning 1.8 mm.
+  What it costs: an information evaluation (rollout with the two material tangents) takes
+  46 s at 2.5 mm and 350 s at 1.8 mm; 23 s at 3.5 mm, 13 s at 5 mm. A gradient will cost
+  more (measure it in step 3). That is too slow to run whole optimizations on: step 4's
+  split is what makes it affordable, an optimization mesh that may be coarser (quadratic 5
+  mm is 0.31 / 0.08 high in log det and has mesh noise 0.13 / 0.09; 3.5 mm is 0.12 / 0.05
+  high with noise 0.03 / 0.02) and validation meshes at the working size deciding what is
+  kept. Whether a coarser optimization mesh's gradient points the right way is step 3's
+  question, so step 3 should be run at both the optimization and the working size.
+- **nu = 0.49 is not converged with either element** (step 2). Step 8's material case "nu =
+  0.49" will be evaluated on a discretization whose log det is still falling by 0.2 to 0.4
+  per refinement at 2.5 mm, and at 1.8 mm the tangent solve did not finish (3000 CG
+  iterations). Its results can rank designs at best; say so there.
+- **Linear tets must not be used for any reported number.** At 2.5 mm they put log det 0.8
+  to 1.3 too high and the standard error of lam 30% to 50% too low at nu = 0.45, and they
+  change the gap between the two trajectories (1.62 against 2.20 converged).
+- Solver note: a quadratic problem's tangent solve is capped at 3000 CG iterations
+  (`tangent.py`); at nu = 0.49 on 103,000 nodes it hit the cap. Not needed at nu = 0.45.
 - **Step 1 is done. For step 2 (and everything after) on quadratic tets, this repo has
   nothing yet.** `experiment_design` and `geometry_design` build linear meshes only. Needed:
   - `specimen.assemble_specimen` (and `tetmesh.build_specimen`, `specimen.load_beam`) with a
@@ -214,3 +235,89 @@ diff-vbd `02c5b21`, pinned here in `db7063f`. With this, step 1 as written is fi
 - Suites: `tools/newton_mk_gpu_check.sh` 74 passed; diff-vbd full suite 463 passed, 1
   xfailed, 1 failed (the known `test_static` bit-identity test), run twice; this repo 131
   passed (linear tets throughout: nothing here uses the new element yet).
+
+## Step 2: convergence of the information itself (done)
+
+Commit `009ceb4`. `geometry_design/convergence.py` (the study; resumes from its JSON),
+`docs/figures/thrust3_convergence.json` (all 116 runs), `specimen.assemble_specimen(...,
+quadratic=True)` and what goes with it, tests.
+
+The bar, two trajectories, fresh fTetWild meshes (three per size; two at 1.8 mm). One mesh
+serves both Poisson ratios and both trajectories. Mean log det, with the standard deviation
+over meshes; the standard error of lam in MPa:
+
+**nu = 0.45, Thrust 1's optimized trajectory**
+
+| Linear tets | nodes | log det | se(lam) | Quadratic tets | nodes | log det | se(lam) |
+|---|---|---|---|---|---|---|---|
+| 5 mm | 551 | 31.80 +- 0.14 | 0.0058 | 10 mm | 1,219 | 29.18 +- 0.23 | 0.0202 |
+| 2.5 mm | 3,694 | 29.77 +- 0.03 | 0.0151 | 7 mm | 2,125 | 28.82 +- 0.19 | 0.0241 |
+| 1.6 mm | 16,355 | 29.11 +- 0.01 | 0.0208 | 5 mm | 4,001 | 28.72 +- 0.13 | 0.0253 |
+| 1.2 mm | 27,000 | 28.99 +- 0.02 | 0.0220 | 3.5 mm | 12,812 | 28.53 +- 0.03 | 0.0276 |
+| | | | | 2.5 mm | 26,286 | 28.44 +- 0.01 | 0.0289 |
+| | | | | 1.8 mm | 103,000 | 28.41 +- 0.06 | 0.0293 |
+
+**nu = 0.45, the bar's best trajectory**
+
+| Linear tets | log det | se(lam) | Quadratic tets | log det | se(lam) |
+|---|---|---|---|---|---|
+| 5 mm | 33.02 +- 0.13 | 0.0041 | 10 mm | 30.88 +- 0.12 | 0.0109 |
+| 2.5 mm | 31.40 +- 0.02 | 0.0085 | 7 mm | 30.73 +- 0.07 | 0.0117 |
+| 1.6 mm | 30.95 +- 0.01 | 0.0105 | 5 mm | 30.69 +- 0.09 | 0.0119 |
+| 1.2 mm | 30.86 +- 0.02 | 0.0110 | 3.5 mm | 30.66 +- 0.02 | 0.0121 |
+| | | | 2.5 mm | 30.61 +- 0.01 | 0.0123 |
+| | | | 1.8 mm | 30.61 +- 0.03 | 0.0123 |
+
+**nu = 0.49** (log det; Thrust 1's trajectory, then the bar's best)
+
+| Linear tets | Thrust 1 | bar's best | Quadratic tets | Thrust 1 | bar's best |
+|---|---|---|---|---|---|
+| 5 mm | 30.32 +- 0.06 | 31.38 +- 0.10 | 10 mm | 24.37 +- 0.43 | 25.33 +- 0.24 |
+| 2.5 mm | 27.60 +- 0.03 | 28.60 +- 0.03 | 7 mm | 23.80 +- 0.49 | 25.00 +- 0.40 |
+| 1.6 mm | 26.15 +- 0.07 | 27.06 +- 0.04 | 5 mm | 23.24 +- 0.34 | 24.57 +- 0.32 |
+| 1.2 mm | 25.71 +- 0.05 | 26.55 +- 0.06 | 3.5 mm | 22.74 +- 0.15 | 24.46 +- 0.08 |
+| | | | 2.5 mm | 22.36 +- 0.03 | 24.28 +- 0.03 |
+| | | | 1.8 mm | did not run | did not run |
+
+Peak forces barely move with the mesh (largest force component 17.0 to 17.2 N and 14.9 to
+15.1 N for the two trajectories on every mesh finer than 5 mm linear): the wrench converges
+long before its sensitivity to lam does. The standard error of mu is within 5% across the
+quadratic sizes for Thrust 1's trajectory (1.09e-4 to 1.17e-4 MPa) and drifts down 18% for the
+bar's best (6.9e-5 to 5.7e-5).
+
+- **Quadratic tets, nu = 0.45: converged.** Change between the two finest sizes (2.5 to 1.8
+  mm): -0.028 for Thrust 1's trajectory and +0.002 for the bar's best, against standard
+  errors of that difference of 0.043 and 0.021: 0.7 and 0.1 standard errors. Against the
+  1.8 mm value, the coarser sizes are high by 0.78, 0.41, 0.31, 0.12, 0.03 (Thrust 1) and
+  0.27, 0.12, 0.08, 0.05, 0.00 (bar's best) at 10, 7, 5, 3.5, 2.5 mm: falling at second order
+  or faster between 5 and 2.5 mm, though with these noise levels a single rate is not
+  resolved. **The coarsest size within noise of the finest is 2.5 mm** (3.5 mm is 2.6 and
+  2.0 standard errors off): that is the working mesh.
+- **Linear tets, nu = 0.45: not converged at 1.2 mm**, the finest run. Change between the two
+  finest sizes: -0.113 and -0.089, at 7.6 and 9.5 standard errors. They are still 0.59 and
+  0.25 above the quadratic value, and their error against it falls as 3.39, 1.36, 0.70,
+  0.59 at 5, 2.5, 1.6, 1.2 mm: the rate drops from about 1.4 to about 0.6, so not a single
+  rate, and no affordable linear mesh gets there.
+- **nu = 0.49: neither element converged.** Quadratic: -0.38 and -0.18 between 3.5 and 2.5
+  mm (4.3 and 3.6 standard errors), with the standard error of lam still growing 20% and 9%
+  per refinement. At 1.8 mm the rollout ran but the tangent solve hit its cap of 3000 CG
+  iterations on both meshes, so there is no finer point (4 failed runs, kept in the JSON).
+  Linear: -0.44 and -0.51 between 1.6 and 1.2 mm.
+- **What this does to Thrusts 1 and 2.** Their numbers were on linear tets at 5 and 2.5 mm.
+  At 2.5 mm linear, log det of the bar is 1.34 (Thrust 1's trajectory) and 0.79 (bar's
+  best) above the converged value, and the predicted standard error of lam is 0.0151
+  against 0.0289 and 0.0085 against 0.0123: half to two thirds of what it should be. The
+  gain of the bar's best trajectory over Thrust 1's is 2.20 converged, against the 1.62
+  that Thrust 2 measured. So the bias is not the same for different designs, and Thrust 2's
+  comparisons between designs cannot be carried over: they are redone in step 7.
+- **On stopping.** The step says to stop if the new element does not converge. It converges
+  at the Poisson ratio every design in this project uses (0.45, fixed since Thrust 1). It
+  does not at 0.49, which enters only step 8 as a sensitivity case. I continued, and the
+  limitation is carried into step 8's notes. If the user wants 0.49 treated as a second
+  design point instead, the element is not good enough for it and a mixed formulation would
+  be the next thing to look at.
+- Cost per information evaluation (nu = 0.45): linear 5 / 8 / 17 / 28 s at 5 / 2.5 / 1.6 /
+  1.2 mm; quadratic 9 / 12 / 13 / 23 / 46 / 347 s at 10 / 7 / 5 / 3.5 / 2.5 / 1.8 mm.
+- Tests: `tests/test_experiment_design_specimen.py` (three new, quadratic specimen),
+  `tests/test_geometry_design_convergence.py` (4: bookkeeping, and that the committed record
+  has every cell and shows the convergence stated here). Whole suite: 138 passed (28 min).
