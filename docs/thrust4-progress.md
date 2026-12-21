@@ -22,8 +22,8 @@ periodic remeshing**.
 | 2a | Equal-volume mode (volume held at the bar's, for every backend) | **done** (`7f55bab`) |
 | 2b | A stretch measure that converges everywhere (averaged over a fixed radius) and a fixture-interface measure | **done** (`a0d6d3b`): shear and traction converge; stretch and peel still drift by 0.4% and 3.6% per refinement |
 | 2c | Resolution of the connectivity and feature-size checks, stated and tested | **done** (`f7a602c`) |
-| 3 | Parametric backend: spline cross-sections a(z), b(z), cx(z), cy(z), psi(z) | next |
-| 4 | Free-form-deformation backend | |
+| 3 | Parametric backend: spline cross-sections a(z), b(z), cx(z), cy(z), psi(z) | **done** (`8e4dcf0`) |
+| 4 | Free-form-deformation backend | next |
 | 5 | Shape designs on the trustworthy objective, three backends, equal volume | |
 | 6 | Density in the solver: per-element factor on energy and mass, with derivatives | |
 | 7 | The density design problem; what low density does to the solver | |
@@ -149,6 +149,24 @@ Submodule `external/diff-vbd`: branch `experiment-design`.
   of_rollouts` (5.3e-4 against 5e-4). They compare a tangent with finite differences of
   rollouts, which are good to about 1e-4; their tolerances sit at that noise. Not loosened.
   If one fails in a suite run, rerun it alone before concluding anything.
+
+- From step 3: **map backends.** `backend.MapBackend` / `MapRealization` carry a fresh
+  fTetWild mesh of the *bar* along a smooth map `transform(points, design)` (JAX). A
+  subclass supplies `size`, `transform`, `local_volume(points, design)` (the map's Jacobian
+  determinant), `volume`, `report`, `penalties`, `out_of_range`. The realization never asks
+  for remeshing (`remesh_travel = inf`, which `optimize_shape` now honours), refuses a
+  design outside the backend's range or where an element keeps under a fifth of the volume
+  the map gives it (`volume_ratio`), and gives `motion_jacobian` and `pull` by JAX. Step 4's
+  FFD backend should be a second subclass. `parametric.SectionSpline()` is the first: 40
+  variables, zero is the bar; use `optimize_geometry.optimize_shape(backend, backend.bar(),
+  control, options)`.
+- A map backend's validation mesh is also a bar mesh carried by the map, so its elements
+  are distorted by the design (worst element at 0.39 of its mapped volume at the edge of the
+  range). If step 5's designs sit near that edge, remesh the mapped surface instead for the
+  final table (not built yet).
+- Heights of mesh nodes are constants while JAX traces a map: anything evaluated on them
+  inside `transform` must be NumPy (the mounting mask was a traced `jnp` call and broke
+  `jit`).
 
 ## Step 0: Thrust 3's step 4 closed out (done)
 
@@ -337,3 +355,63 @@ three times running in isolation with this code and once on the previous commit.
 shear and traction converge, stretch and peel drift by 0.4% and 3.6% per refinement, carried
 as an uncertainty. Check resolutions: stated and tested. Limit values and the averaging
 radius: recorded as assumptions for the user.
+
+## Step 3: the parametric backend (done)
+
+Code: `backend.MapBackend`, `backend.MapRealization` (shared by every backend that is a
+smooth map of the bar); new `geometry_design/parametric.py` (`SectionSpline`, `Range`);
+`optimize_shape` honours a realization's `remesh_travel`. Tests:
+`tests/test_geometry_design_parametric.py` (17, two on the GPU).
+
+**The backend.** Each cross-section of the bar is scaled to half-widths a(z), b(z), turned by
+psi(z) and moved to (cx(z), cy(z)); z is not moved. Each of the five functions is a clamped
+cubic B-spline with 8 control values over the span between the mounting zones, times the
+field's own mounting mask: 40 design variables, stored as departures from the bar (mm, mm,
+mm, mm, rad). Zero is the bar; a = b = w(z) alone is a taper. The cross-section stays a
+rectangle (the mounting faces are square), not an ellipse as `thrust3.md` sketched. Exact by
+construction: the mounting zones, the topology, the volume (the map's determinant is
+a b / a0^2, so the volume is an integral along the axis), the thinnest wall (2 min(a, b)).
+
+**The four checks.**
+
+1. *The map's Jacobian against finite differences*: largest difference 2.1e-10 over all 40
+   columns at two random designs (entries up to 6.9; central difference with step 1e-5,
+   whose own rounding is about 1e-10). The pull-back equals the transpose of the Jacobian of
+   all nodes to 1e-8 relative.
+2. *Mounting faces move by nothing*: every node within a mounting zone is bit-for-bit
+   unmoved at three random designs (`assert_array_equal`), and so is every node's height.
+   This needed the scaling written as x + x (a - a0) / a0 rather than x a / a0.
+3. *Information gradient in the design variables against same-mesh finite differences*
+   (quadratic 5 mm bar, 10 steps, three directions of 1 mm boundary motion): relative
+   differences 1.9e-5, 7.8e-5, 5.3e-7, held to the neural backend's 2e-4.
+4. *No inverted element over the allowed range*: **the range had to be cut.** Over the first
+   range (half-widths 2.5 to 14 mm, offsets within 4 mm, twist within 0.6 rad) rough designs
+   inverted elements on 5 and 2.5 mm meshes, although the continuous map never inverts:
+   straight-edged elements cannot follow a section that changes sharply along the axis. The
+   quantity that governs it is the rate at which a corner of the section moves sideways
+   along the axis. Worst element volume over the volume the map gives it, 60 random and
+   alternating designs per rate, on 5 / 2.5 / 1.6 mm meshes:
+
+   | rate (mm per mm) | 5 mm | 2.5 mm | 1.6 mm |
+   |---|---|---|---|
+   | 0.3 | 0.72 | 0.75 | 0.77 |
+   | 0.5 | 0.48 | 0.39 | 0.56 |
+   | 0.75 | 0.21 | 0.37 | 0.39 |
+   | 1.0 | 0.05 | -0.10 | 0.19 |
+
+   The accepted range now also requires a rate of at most **0.5** (`Range.shear`); a design
+   beyond it is refused (`out_of_range`), a penalty acts over the last tenth of every edge
+   of the range, and independently a realization refuses any design whose worst element is
+   under 0.2. A test takes 20 designs at the edge of the rate on 5 and 2.5 mm meshes (all
+   above 0.2) and one at rate 1.0 (refused).
+
+Also checked: the volume's gradient against finite differences (1e-8), a mesh carried by the
+map has the analytic volume to 2e-3 at 2.5 mm, the penalties and report see a 3 mm wall and
+a section outside the envelope, and the shared optimizer drives the backend at equal volume
+on one mesh without remeshing (GPU, 5 evaluations).
+
+Two bugs of mine found by these tests and fixed: the rate's gradient was undefined where a
+corner does not move (the mounting zones), which made the whole penalty gradient NaN; and the
+mounting mask was evaluated with JAX on mesh heights inside the traced map.
+
+Suite: 278 passed, 5 skipped, the 9 known errors (56 min, with another user's jobs on the GPU).
