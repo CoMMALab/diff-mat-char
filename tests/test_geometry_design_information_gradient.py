@@ -179,3 +179,52 @@ def test_wrench_and_stretch_costs_ride_the_same_reverse_pass():
                         - (ends[1].wrench_cost + ends[1].state_cost)) / (2.0 * step)
             print(f"{name}, seed {seed}: value {value:.4f}, adjoint {adjoint:+.6f}, finite difference {numeric:+.6f}")
             assert abs(adjoint - numeric) < 1.0e-3 * abs(numeric), (name, seed)
+
+
+# ---- quadratic (10-node) tets: Thrust 3 ----------------------------------------------------
+
+def _quadratic_setting(size, dt):
+    """``_setting`` on quadratic tets: the mesh's geometry and its motion are those of the corners."""
+    beam = specimen.load_beam(size, dt=dt, quadratic=True)
+    points, tets = beam.rest_positions[: beam.corner_count], beam.corner_tets
+    boundary = np.unique(tetmesh.boundary_triangles(tets))
+    at_bar = mesh_motion.MeshMotion(CONFIG, BAR, points, tets, boundary)
+    first = _direction(3)
+    params = _add(BAR, first, 0.25 / np.abs(at_bar.jvp(BAR, first)[boundary]).max())
+    motion = mesh_motion.MeshMotion(CONFIG, params, at_bar.positions(params), tets, boundary)
+    return beam, params, motion
+
+
+def test_folding_onto_corners_is_the_transpose_of_spreading_from_them():
+    beam = specimen.load_beam(5.0, quadratic=True)
+    rng = np.random.default_rng(1)
+    nodal = rng.normal(size=beam.rest_positions.shape)
+    corner = rng.normal(size=(beam.corner_count, 3))
+    folded = information_gradient.fold_onto_corners(beam, nodal)
+    spread = information_gradient.spread_from_corners(beam, corner)
+    assert folded.shape == corner.shape and spread.shape == nodal.shape
+    np.testing.assert_allclose((folded * corner).sum(), (nodal * spread).sum(), rtol=1e-12)
+    # Spreading puts every mid-edge node at the average of its corners: the midpoint rule itself.
+    np.testing.assert_allclose(information_gradient.spread_from_corners(beam, beam.rest_positions[: beam.corner_count]),
+                               beam.rest_positions, atol=1e-12)
+    linear = specimen.load_beam(5.0)
+    same = rng.normal(size=linear.rest_positions.shape)
+    assert information_gradient.fold_onto_corners(linear, same) is same
+
+
+@pytest.mark.cuda
+def test_on_quadratic_tets_the_gradient_matches_finite_differences_on_the_same_mesh():
+    """As for linear tets: the adjoint against a central difference of log det on the moved mesh,
+    along field directions. Measured 4e-8 to 1.9e-5 (10 steps); held to the linear test's 2e-4."""
+    beam, params, motion = _quadratic_setting(5.0, dt=2.0e-3)
+    spline = PoseSpline(jnp.asarray(CONTROL), duration=10 * float(beam.problem.solver.dt))
+    gradient, weights = information_gradient.log_det_field_gradient(motion, params, beam, spline)
+    assert gradient.rest_gradient.shape == (beam.corner_count, 3)  # on the corners: the mesh's geometry
+    step = 1.0e-3
+    for seed in SEEDS[:3]:
+        direction, nodal = _unit_direction(motion, params, seed)
+        adjoint = float((gradient.rest_gradient * nodal).sum())
+        np.testing.assert_allclose(_dot(weights, direction), adjoint, rtol=1e-9)
+        numeric = (_log_det(beam, motion, _add(params, direction, step), spline)
+                   - _log_det(beam, motion, _add(params, direction, -step), spline)) / (2.0 * step)
+        assert abs(adjoint - numeric) < 2.0e-4 * abs(numeric), seed

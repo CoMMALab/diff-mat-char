@@ -120,11 +120,14 @@ class GeometrySpecimen:
 
     @property
     def points(self) -> np.ndarray:
-        return self.specimen.rest_positions
+        """The mesh's geometry: the rest positions of the element corners, ``(V, 3)``. On quadratic
+        tets the mid-edge nodes are not included (they are the midpoints of these)."""
+        return self.specimen.rest_positions[: self.specimen.corner_count]
 
     @property
     def tets(self) -> np.ndarray:
-        return np.asarray(self.specimen.problem.mesh.tets)
+        """The four corners of every element, ``(T, 4)``."""
+        return self.specimen.corner_tets
 
 
 def snap_to_edges(config: sdf.SDFConfig, params, points, tets, nodes, reach: float) -> tuple[int, int]:

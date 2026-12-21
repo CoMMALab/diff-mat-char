@@ -46,7 +46,8 @@ class ShapeGradient(NamedTuple):
     information: np.ndarray  # (2, 2)
     wrenches: np.ndarray  # (K, 6)
     jacobian: np.ndarray  # (K, 6, 2) d wrench / d (mu, lam)
-    #: d log det / d rest positions, (V, 3). Zero derivative directions (held faces) included as computed.
+    #: d objective / d rest positions of the element corners, (V, 3) (all nodes of a linear mesh).
+    #: Zero derivative directions (held faces) included as computed.
     rest_gradient: np.ndarray
     forward_seconds: float
     reverse_seconds: float
@@ -144,10 +145,35 @@ def log_det_shape_gradient(specimen: Specimen, spline: PoseSpline, *, noise: Sen
     # The rollout starts at rest: its initial position IS the rest positions (velocity and
     # tangents start at zero and depend on nothing).
     rest_gradient += np.asarray(position_bar)
+    rest_gradient = fold_onto_corners(specimen, rest_gradient)
     return ShapeGradient(log_det, info, measurement.wrenches, jacobian, rest_gradient,
                          forward_seconds, time.perf_counter() - started,
                          objective=log_det - wrench_value - state_value, wrench_cost=wrench_value,
                          state_cost=state_value, positions=positions)
+
+
+def fold_onto_corners(specimen: Specimen, nodal: np.ndarray) -> np.ndarray:
+    """A gradient with respect to every node's rest position as one with respect to the element
+    corners, ``(corner_count, 3)``. On linear tets nothing changes. On quadratic tets a mid-edge
+    node's rest position is the midpoint of its two corners, so its share goes to them, half
+    each. (The elastic energy and the masses do not see mid-edge rest positions at all; what a
+    mid-edge node carries here is where it starts the rollout.)"""
+    if not specimen.quadratic:
+        return nodal
+    corners = specimen.corner_count
+    out = np.array(nodal[:corners], dtype=np.float64)
+    for column in (0, 1):
+        np.add.at(out, specimen.edge_corners[:, column], 0.5 * nodal[corners:])
+    return out
+
+
+def spread_from_corners(specimen: Specimen, corner_direction: np.ndarray) -> np.ndarray:
+    """The transpose: a change of the corners' rest positions as a change of every node's."""
+    if not specimen.quadratic:
+        return np.asarray(corner_direction)
+    corner_direction = np.asarray(corner_direction, dtype=np.float64)
+    edges = specimen.edge_corners
+    return np.concatenate([corner_direction, 0.5 * (corner_direction[edges[:, 0]] + corner_direction[edges[:, 1]])])
 
 
 def log_det_field_gradient(motion, params, specimen: Specimen, spline: PoseSpline, *,

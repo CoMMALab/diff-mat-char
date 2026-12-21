@@ -31,6 +31,11 @@ def wrench_shape_tangent(specimen: Specimen, spline: PoseSpline, d_rest_position
     the wrench is linear in the constraint reactions as in ``observations.to_sensor_frame``.
     """
     d_rest = np.asarray(d_rest_positions, dtype=np.float64)
+    if specimen.quadratic and d_rest.shape[0] == specimen.corner_count:
+        # Quadratic tets: the direction is given on the corners; mid-edge nodes follow as midpoints.
+        from diff_mat_char.geometry_design.information_gradient import spread_from_corners
+
+        d_rest = spread_from_corners(specimen, d_rest)
     if d_rest.shape != specimen.rest_positions.shape:
         raise ValueError(f"d_rest_positions must have shape {specimen.rest_positions.shape}, got {d_rest.shape}")
     held = np.concatenate([specimen.base_vertices, specimen.moving_vertices])
