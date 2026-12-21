@@ -17,8 +17,8 @@ control is tuned until an earlier result survives it.
 | 1b | Quadratic tets in the megakernel (step, assembly, coarse space, linear solves) | **done** (diff-vbd `02c5b21`) |
 | 1c | Tangent, pull and rest-position derivative on quadratic tets; suites off and on | **done** (diff-vbd `02c5b21`) |
 | 2 | Convergence of the information itself | **done** (`009ceb4`): converged at nu = 0.45 with quadratic tets at 2.5 mm; not at 0.49 |
-| 3 | Gradient against independent remeshing | next |
-| 4 | Validation meshes inside the optimizer | |
+| 3 | Gradient against independent remeshing | done |
+| 4 | Validation meshes inside the optimizer | next |
 | 5 | Volume control: equal-volume mode, thickened-bar and w(z) baselines | |
 | 6 | Limits made physical: nonlocal stretch, interface measure, check resolutions | |
 | 7 | Redo the designs on the trustworthy objective | |
@@ -83,6 +83,24 @@ replace or measure several of them.
 
 ## What the next iteration must know
 
+- **From step 3 (the gradient is valid across remeshing; the optimizer's step is not).**
+  (i) Finite shape changes give the same change of log det whether the shape is meshed afresh
+  or one mesh is moved with the field, so the adjoint may be trusted for what it predicts on
+  its own mesh. (ii) Its *linear range is short along some directions*: along the Thrust 2
+  optimizer's own step (shape-space preconditioned, damping 1e-3) log det FALLS for +0.5 mm
+  of boundary motion although the gradient is positive (one-sided changes -0.07 / +0.19 to
+  +0.22), with the peak along that line about 0.1 mm away; along "random 2" the response
+  changes sign between 0.5 and 1 mm. **Step 4 must fix the step regularization** (for
+  example stronger damping chosen by a predicted-against-realized ratio on the optimization
+  mesh, i.e. a trust region), before the designs are redone in step 7. (iii) The response to
+  a shape change is the same at quadratic 5, 3.5 and 2.5 mm within noise, so a **coarse
+  quadratic mesh (5 mm, about 4,000 nodes) is adequate as the optimization mesh**, with
+  validation at the working mesh. (iv) A single mesh often cannot follow +-1 mm of boundary
+  motion (boundary nodes miss the level set, or a tet inverts): 1 of 3 meshes failed for
+  about half the +-1 mm moves; remesh at well under 1 mm of accumulated travel. (v) Cost on
+  fTetWild quadratic meshes, meshing plus evaluation with gradient: 46 s at 5 mm (4,150 nodes), 74 s at
+  3.5 mm (13,300), 111 s at 2.5 mm (24,900). `GeometrySpecimen.points` / `.tets` are the
+  corner mesh on quadratic specimens; `rest_gradient` is on the corners.
 - **THE WORKING MESH (from step 2): quadratic tets on a 2.5 mm fTetWild mesh** (about 26,000
   nodes for the bar). It is the coarsest size whose log det is within noise of the finest
   one run (1.8 mm, about 103,000 nodes). Every assessment and every comparison between
@@ -321,3 +339,91 @@ bar's best (6.9e-5 to 5.7e-5).
 - Tests: `tests/test_experiment_design_specimen.py` (three new, quadratic specimen),
   `tests/test_geometry_design_convergence.py` (4: bookkeeping, and that the committed record
   has every cell and shows the convergence stated here). Whole suite: 138 passed (28 min).
+
+## Step 3: the gradient against independent remeshing (done)
+
+Code: `geometry_design/gradient_check.py` (the study; `--summarize` prints the table),
+record `docs/figures/thrust3_gradient_check.json`; quadratic meshes through the shape
+gradient (`information_gradient.fold_onto_corners`, `spread_from_corners`;
+`tetmesh.GeometrySpecimen.points` / `.tets`; `shape_sensitivity.wrench_shape_tangent`).
+Commit: `5a0ba5b`.
+
+**The experiment.** Base shape: the bar moved 1 mm (largest boundary motion) along a random
+weight direction, so that it is not a symmetric point. Trajectory: the bar's best. Five
+directions in weight space, each scaled to 1 mm of largest boundary motion: "ascent" (the
+optimizer's shape-space preconditioned step, damping 1e-3, from one quadratic 5 mm mesh) and
+four random ones. Quadratic tets at 5 / 3.5 / 2.5 mm, with 5 / 3 / 3 fresh fTetWild meshes of
+the base shape and of each of the shapes at +-1 mm and +-0.5 mm. Three numbers per row, all
+central changes log det(+a) - log det(-a):
+
+- **adjoint**: 2a times the directional derivative, mean over the base meshes (its sd across
+  base meshes is 0.001 to 0.005: the gradient hardly depends on the mesh);
+- **same mesh**: one mesh of the base shape moved with the field, no remeshing (mean over the
+  2 or 3 meshes that could follow; 1 at 2.5 mm "ascent" +-1 mm);
+- **fresh**: every shape meshed afresh; se from the scatter of the fresh meshes.
+
+```
+ size    a direction   adjoint  same mesh    fresh  +- se  fresh-adjoint  fresh-same
+  5.0  1.0 ascent       +0.216     +0.407   +0.435  0.019       +11.7 se     +1.5 se
+  5.0  1.0 random 0     -0.338     -0.338   -0.304  0.020        +1.7 se     +1.8 se
+  5.0  1.0 random 1     -0.752     -0.747   -0.759  0.021        -0.3 se     -0.5 se
+  5.0  1.0 random 2     -0.326     +0.081   +0.065  0.030       +13.2 se     -0.6 se
+  5.0  1.0 random 3     -0.695     -0.701   -0.671  0.024        +1.0 se     +1.3 se
+  5.0  0.5 ascent       +0.108     +0.132   +0.144  0.019        +1.9 se     +0.6 se
+  5.0  0.5 random 0     -0.169     -0.169   -0.156  0.015        +0.9 se     +0.9 se
+  5.0  0.5 random 1     -0.376     -0.376   -0.360  0.029        +0.6 se     +0.6 se
+  5.0  0.5 random 2     -0.163     -0.113   -0.081  0.016        +5.1 se     +2.0 se
+  5.0  0.5 random 3     -0.348     -0.348   -0.371  0.027        -0.9 se     -0.9 se
+  3.5  1.0 ascent       +0.220     +0.406   +0.388  0.021        +8.2 se     -0.8 se
+  3.5  1.0 random 0     -0.337     -0.337   -0.315  0.026        +0.8 se     +0.8 se
+  3.5  1.0 random 1     -0.748     -0.744   -0.718  0.032        +1.0 se     +0.8 se
+  3.5  1.0 random 2     -0.341     +0.072   +0.093  0.018       +23.8 se     +1.1 se
+  3.5  1.0 random 3     -0.689     -0.694   -0.698  0.008        -1.1 se     -0.4 se
+  3.5  0.5 ascent       +0.110     +0.133   +0.096  0.021        -0.7 se     -1.8 se
+  3.5  0.5 random 0     -0.168     -0.169   -0.182  0.003        -3.9 se     -3.8 se
+  3.5  0.5 random 1     -0.374     -0.374   -0.361  0.019        +0.7 se     +0.7 se
+  3.5  0.5 random 2     -0.171     -0.119   -0.064  0.009       +12.2 se     +6.3 se
+  3.5  0.5 random 3     -0.344     -0.344   -0.333  0.014        +0.8 se     +0.8 se
+  2.5  1.0 ascent       +0.220     +0.401   +0.407  0.006       +31.5 se     +1.1 se
+  2.5  1.0 random 0     -0.337     -0.333   -0.313  0.014        +1.7 se     +1.5 se
+  2.5  1.0 random 1     -0.747     -0.735   -0.719  0.009        +3.1 se     +1.7 se
+  2.5  1.0 random 2     -0.342     +0.065   +0.051  0.010       +40.1 se     -1.4 se
+  2.5  1.0 random 3     -0.686     -0.684   -0.700  0.005        -2.5 se     -2.9 se
+  2.5  0.5 ascent       +0.110     +0.132   +0.126  0.014        +1.1 se     -0.4 se
+  2.5  0.5 random 0     -0.168     -0.167   -0.170  0.006        -0.3 se     -0.4 se
+  2.5  0.5 random 1     -0.374     -0.370   -0.354  0.011        +1.8 se     +1.4 se
+  2.5  0.5 random 2     -0.171     -0.119   -0.111  0.013        +4.5 se     +0.6 se
+  2.5  0.5 random 3     -0.343     -0.339   -0.362  0.010        -1.8 se     -2.2 se
+```
+
+**The check, stated.**
+
+- *Fresh against same mesh* (does remeshing change the response?): 26 of 30 rows within 2
+  se, 28 within 3; root mean square 1.8 se, mean +0.3 se; the largest absolute difference is
+  0.055 (3.5 mm, random 2, half amplitude), every other one is at most 0.037. The se are
+  estimated from 3 to 5 meshes a side, so they are themselves uncertain by a factor of about
+  two (they range from 0.003 to 0.032 for the same kind of quantity), and the two worst rows
+  (3.8 and 6.3 se) are rows with the smallest se (0.003, 0.009). With the typical se of 0.015
+  to 0.02 every row is within 3. The criterion, derived after seeing the noise: agreement
+  within about 2 typical se, that is 0.04 in log det. One row of 30 exceeds it (0.055).
+- *Fresh against adjoint*: at +-0.5 mm, 11 of 15 rows within 2 se; the 4 others are "random
+  2" at all three sizes and the spurious-se row. At +-1 mm, "ascent" and "random 2" are off
+  by 8 to 40 se, and the same-mesh change is off by the same amount: this is the response's
+  nonlinearity (third order: it survives a central difference), not remeshing. On the same
+  mesh at small amplitude the adjoint is exact to 4e-8 to 1.9e-5 (the test on the 5 mm gmsh
+  bar, 10 and 100 steps).
+
+**Verdict.** The gradient predicts the response of independently meshed shapes as well as it
+predicts the response of its own mesh family: remeshing adds scatter (the mesh noise) but no
+detectable bias, down to about 0.04 in log det. What limits the prediction is the linear
+range, which is below 0.5 mm of boundary motion along two of the five directions, one of them
+the optimizer's own step. The method stays what it is called: piecewise-differentiable shape
+optimization with periodic remeshing.
+
+Tests: `tests/test_geometry_design_gradient_check.py` (4),
+`tests/test_geometry_design_information_gradient.py` (+2, one on the GPU).
+Whole `tests/` directory: 228 passed, 5 skipped, 9 errors (35 min). The 9 errors are all in
+the pre-revamp `tests/test_fem_engine.py` and `tests/test_materials.py`, which read
+`tests/baselines/fem_engine.npz` and its like: git-ignored files that are absent on this
+machine. They are unrelated to Thrusts 1 to 3 and were not part of earlier "whole suite"
+counts (those ran the experiment-design and geometry-design files).
