@@ -14,9 +14,9 @@ control is tuned until an earlier result survives it.
 | # | Step | State |
 |---|------|-------|
 | 1a | Quadratic tets, JAX form, and the locking benchmark | **done** (diff-vbd `6a610ce`) |
-| 1b | Quadratic tets in the megakernel (step, assembly, coarse space, linear solves) | next |
-| 1c | Tangent, pull and rest-position derivative on quadratic tets; suites off and on | |
-| 2 | Convergence of the information itself | |
+| 1b | Quadratic tets in the megakernel (step, assembly, coarse space, linear solves) | **done** (diff-vbd `02c5b21`) |
+| 1c | Tangent, pull and rest-position derivative on quadratic tets; suites off and on | **done** (diff-vbd `02c5b21`) |
+| 2 | Convergence of the information itself | next |
 | 3 | Gradient against independent remeshing | |
 | 4 | Validation meshes inside the optimizer | |
 | 5 | Volume control: equal-volume mode, thickened-bar and w(z) baselines | |
@@ -83,60 +83,29 @@ replace or measure several of them.
 
 ## What the next iteration must know
 
-- **Steps 1b and 1c in progress (working tree of the submodule, uncommitted).** Done so far:
-  `elastic.cu` (`tet10_weight`, `tet10_store`, `tet10_row_values`), `step.cu` (`nen` from
-  `slots / tets`, `tet10_row`, sizes; quadratic refuses other laws and mesh contact),
-  `kernel.py` (state stride 101), `coarse.bsr_pattern` (N nodes), `kernels.py`
-  (`_quadratic_elastic_blocks` in JAX, `as_linear_blocks` repacking for `pcgb.cu` and
-  `galerkin.cu`, whose C++ is unchanged), `stepping.connected_components`,
-  `problem_builder._validate_mesh` (10 columns, mid-edge nodes at midpoints),
-  `materials.tet_energy` refuses 10 nodes, README section, tests
-  (`QuadraticForwardTests`, `QuadraticBoundaryDrivenTests` in `tests/test_newton_mk.py`;
-  two more in `tests/test_quadratic_tets.py`). The build uses `-fmad=false`, so the linear
-  element's arithmetic does not depend on the code around it.
-  Measured: megakernel against the plain-JAX reference step on a quadratic cantilever,
-  `|x_mk - x_ref| / moved` at most 6e-10 (nu = 0.33) and 9e-9 (nu = 0.49); first Newton
-  update against the independently assembled JAX system 6e-13; tangent against finite
-  differences 2e-9 to 1.8e-7, rest positions 2.5e-8 to 2.9e-8, pull 3.5e-11 to 6.8e-8, plain
-  adjoint against `gradient.py` 3e-16 (same tolerances as the linear tests: 5e-6).
-  `newton_mk_gpu_check.sh`: 74 passed. Still running when this was written, in
-  `/tmp/claude-1010/s/547435053164/scratchpad/work/`: `vbd_1b.log` (diff-vbd full suite) and
-  `outer_1b.log` (this repo's suite). The diff-vbd suite must be run once more after them:
-  `materials.tet_energy`'s guard and two tests were added after it started. Then commit and
-  push the submodule, pin, record, and step 1 is done.
-- **Step 1b, the plan, from reading the kernels.** The megakernel touches the element in few
-  places, so this is a contained addition, not a rewrite of `step.cu`:
-  - `step.cu`: `tet_store` (per-tet state into `a.ts`, stride `a.tstride`), `tet_row` (one
-    call per row `r` over `12 * nt`: the gradient entry, then that row's blocks summed into the
-    block-sparse values through `a.slots[16 e + 4 u + v]`), the elastic part of `energy_phase`,
-    and the sizes (`a.nt = tets / 4`, the `slots` length check `16 * nt`, `items`, the `ts`
-    buffer). Add a nodes-per-element count and quadratic versions of the three functions; do
-    not edit the linear ones (the default must stay bit for bit).
-  - Quadratic state per element: for each of 4 quadrature points F (9), cof F (9) and the
-    scalars s_dev, s_vol, s_ff, lam' (the same ones `tet_row` reads), plus the 4 barycentric
-    gradients (12) and the volume. A row is (node u of 10, component i): its `q[b][j]` per
-    quadrature point is `tet_row`'s formula with the point's shape gradient
-    `W_q[u] = sum_k dN_u/dL_k(q) grad L_k`, contracted with `W_q[v]` for the 10 nodes v and
-    summed over the points with weight 1/4. Stable Neo-Hookean only at first; other laws
-    should be refused for quadratic meshes, not silently wrong.
-  - Inside the megakernel the CG works on the assembled block-sparse values and does not see
-    elements. The stand-alone entry points do: `pcgb.cu` / `pcgs.cu` (`PcgBsr`) and
-    `galerkin.cu` sum tet blocks `(T, 4, 4, 3, 3)` through `slots (T, 16)`; their loops run
-    over `16 * nt` and derive `nt` as `tets / 4`. Generalize by the number of nodes per element.
-  - `coarse.bsr_pattern` builds the pattern and `slots` on the host: generalize to n nodes.
-  - `kernels.elastic_blocks` (CUDA, linear tets) feeds `coarse.hessian_blocks`, used by the
-    coarse rebuild and by `linearization` (so by tangent and pull). For quadratic meshes the
-    element blocks can come from JAX (`vmap(jax.hessian(tet10_energy))`, masked like the
-    kernel's): it is not on the per-iteration path.
-  - Host side: `problem_builder._validate_mesh`, `topology` (incidence, colouring, surface),
-    `detector`, `kernel.make_step` assume four columns in places. Contact is off in every
-    problem of these thrusts; quadratic meshes should refuse contact rather than guess a
-    surface.
-  - `gradient.py`, `tangent.py`, `reactions.py` take the JAX potential, which already
-    dispatches on the column count, and `build_lumped_masses` already handles ten columns.
-  - Checks to write for 1b: kernel element blocks and gradient against `jax.hessian` /
-    `jax.grad` of `tet10_energy`; a megakernel step on a quadratic mesh against
-    `reference.reference_step` (plain JAX); the existing suites unchanged with linear tets.
+- **Step 1 is done. For step 2 (and everything after) on quadratic tets, this repo has
+  nothing yet.** `experiment_design` and `geometry_design` build linear meshes only. Needed:
+  - `specimen.assemble_specimen` (and `tetmesh.build_specimen`, `specimen.load_beam`) with a
+    `quadratic` option: convert with `diff_vbd.setup.topology.quadratic_mesh`, and put a
+    mid-edge node in the base or moving set when both its corners are. Keep the corner
+    count and the mid-edge nodes' corner pairs on the `Specimen`.
+  - Boundary triangles, face labelling, `mesh_motion` and the constraints work on the corner
+    tets (`tets[:, :4]`). `with_rest_positions` takes corner positions and rebuilds midpoints.
+  - A gradient with respect to rest positions comes back on all nodes: the element's part
+    is on the corners only, but the "rollout starts at rest" part (`position_bar`) is on
+    every node. Fold a mid-edge node's share onto its two corners, half each, before
+    `MeshMotion.vjp`. Likewise a corner direction for `wrench_shape_tangent` is extended to
+    the mid-edge nodes as the average of their corners.
+  - For step 2 alone, only the first item is needed (information, standard errors, peak
+    wrench on fixed bars).
+  - Unknowns: a quadratic mesh has about 6.8 times the nodes of the linear mesh it is made
+    from (2257 -> 15287 at 2.5 mm). Expect the working mesh to be coarser than 2.5 mm.
+- **How quadratic tets reach the megakernel (for whoever touches it next).** The node count is
+  not an argument: `step.cu` reads it as `slots / tets` (16 or 100 pattern entries per node
+  row). `kernel.py` sizes the per-element state as 101 doubles. The stand-alone kernels
+  (`pcgb.cu`, `pcgs.cu`, `galerkin.cu`) are unchanged: `kernels.as_linear_blocks` hands them
+  quadratic blocks as a flat list padded to a multiple of sixteen with a dummy connectivity.
+  `kernels.elastic_blocks` returns `(T, 10, 10, 3, 3)` from JAX for quadratic meshes.
 - **Quadratic element, as implemented (1a).** Ten columns of connectivity select it: corners
   0 to 3, then mid-edge nodes in `kinematics.TET10_EDGES` order (01, 12, 02, 03, 13, 23).
   Subparametric: the rest geometry is the straight-edged tet of the corners, so mid-edge
@@ -196,3 +165,52 @@ Linear tets take the same code path as before.
   derivatives on the new element (1b, 1c).
 - diff-vbd suite: 451 passed, 1 xfailed, 1 failed (the known `test_static` bit-identity
   test). The GPU check was not run: nothing under `newton_mk` changed.
+
+## Steps 1b and 1c: quadratic tets in the megakernel, and their derivatives (done)
+
+diff-vbd `02c5b21`, pinned here in `db7063f`. With this, step 1 as written is finished.
+
+- **What changed in the kernel.** `elastic.cu`: `tet10_weight` (grad N at a quadrature point
+  from the barycentric gradients), `tet10_store` (per-element state: barycentric gradients,
+  volume, and F, cof F and the four stress scalars at each of the four points; also the
+  energy), `tet10_row_values` (one row of the 30 x 30 element Hessian and its gradient
+  entry: the linear element's row formula at each point with that point's grad N).
+  `step.cu`: a nodes-per-element count read from the pattern, `tet10_row`, the row loop,
+  the energy phase, the state size. The linear element's functions are not edited.
+- **What did not change.** The megakernel's CG works on the assembled block-sparse matrix
+  and never saw elements. The stand-alone solve and Galerkin kernels read element blocks as
+  a flat list, so quadratic blocks are repacked on the host and their C++ is untouched.
+- **Check, forward, against plain JAX** (quadratic cantilever, 81 nodes, gravity): the
+  megakernel's converged step against `reference.reference_step`, `|x_mk - x_ref| / moved`
+  per step: 6.5e-10, 1.5e-10, 1.7e-10, 6.3e-10 at lam = mu (nu = 0.33); 4.3e-10, 4.9e-10,
+  7.9e-9, 9.0e-9 at lam = 49 mu (nu = 0.49). Test tolerance 1e-6, the linear tests' own.
+  The first Newton update against a system whose gradient is JAX autodiff and whose Hessian
+  is `jax.hessian` of `tet10_energy`: `|H d + g| / |g|` = 6.3e-13 (tolerance 1e-8). Neither
+  reference shares code with the kernel's element.
+- **Check, derivatives, with the option on**: every test of `BoundaryDrivenTests` again on
+  quadratic tets (`QuadraticBoundaryDrivenTests`), same tolerances as the linear ones:
+
+  | Derivative | Linear tets | Quadratic tets | Tolerance |
+  |---|---|---|---|
+  | Tangent along the boundary (position, velocity, reaction) | 1.8e-10 to 3.1e-10 | 1.8e-9 to 2.4e-9 | 5e-6 |
+  | Tangent along mu | 5.3e-9 to 5.8e-9 | 7.6e-8 to 1.1e-7 | 5e-6 |
+  | Tangent along lam | 1.1e-8 | 1.4e-7 to 1.8e-7 | 5e-6 |
+  | Tangent along rest positions | 2.1e-9 to 2.2e-9 | 2.5e-8 to 2.9e-8 | 5e-6 |
+  | Pull: previous position, previous velocity, rest positions | 1.4e-9, 1.9e-9, 5.3e-10 | 2.8e-9, 6.8e-8, 7.9e-9 | 5e-6 |
+  | Pull: tangents' inputs | 7e-12 to 8e-9 | 3.5e-11 to 5.6e-10 | 1e-7 |
+  | Plain adjoint against `gradient.py` | 2.5e-16 | 3.3e-16 | 1e-7 |
+
+- **Check, the option off.** "Bit for bit" cannot be shown by running: two runs of one step
+  already differ in the last bits (the kernel sums contributions with atomics in arbitrary
+  order). What holds: the linear element's device functions are unchanged; the build uses
+  `-fmad=false`, so their arithmetic does not depend on surrounding code; the branch on the
+  node count selects them whole. Every existing test passes unchanged, including the
+  megakernel-against-reference tests and the adjoint and tangent finite-difference tests.
+- **Check, the locking benchmark**: step 1a's table (linear 0.61 / 0.06 of the converged
+  deflection at nu = 0.45 / 0.499 with 3000 unknowns; quadratic 0.986 / 0.967).
+- **Limits of the quadratic element**: stable Neo-Hookean only; no mesh contact; `newton_mk`
+  only. Each is refused with an error, not silently wrong (`materials.tet_energy` now
+  refuses a 10-node element instead of reading its first four nodes).
+- Suites: `tools/newton_mk_gpu_check.sh` 74 passed; diff-vbd full suite 463 passed, 1
+  xfailed, 1 failed (the known `test_static` bit-identity test), run twice; this repo 131
+  passed (linear tets throughout: nothing here uses the new element yet).
