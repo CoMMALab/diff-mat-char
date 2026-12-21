@@ -23,8 +23,10 @@ periodic remeshing**.
 | 2b | A stretch measure that converges everywhere (averaged over a fixed radius) and a fixture-interface measure | **done** (`a0d6d3b`): shear and traction converge; stretch and peel still drift by 0.4% and 3.6% per refinement |
 | 2c | Resolution of the connectivity and feature-size checks, stated and tested | **done** (`f7a602c`) |
 | 3 | Parametric backend: spline cross-sections a(z), b(z), cx(z), cy(z), psi(z) | **done** (`8e4dcf0`) |
-| 4 | Free-form-deformation backend | next |
-| 5 | Shape designs on the trustworthy objective, three backends, equal volume | |
+| 4 | Free-form-deformation backend | **done** (`a88a395`) |
+| 5a | Co-design for any backend, steered by the safety limits (peel, shear, nonlocal stretch) in both phases; run script | next |
+| 5b | The runs: three backends, shape under the bar's best trajectory and joint, equal volume | |
+| 5c | The table at 2.5 and 1.8 mm; which of Thrust 2's claims survive | |
 | 6 | Density in the solver: per-element factor on energy and mass, with derivatives | |
 | 7 | The density design problem; what low density does to the solver | |
 | 8 | Topology optimization (fixed trajectory, then joint) | |
@@ -167,6 +169,18 @@ Submodule `external/diff-vbd`: branch `experiment-design`.
 - Heights of mesh nodes are constants while JAX traces a map: anything evaluated on them
   inside `transform` must be NumPy (the mounting mask was a traced `jnp` call and broke
   `jit`).
+
+- From step 4: `ffd.FreeFormDeformation()` is the third shape backend: 288 variables, linear
+  map, range = control displacement within 6 mm and displacement gradient within 0.5. Three
+  shape backends now run through `optimize_shape` unchanged: `backend.NeuralSDF(config)`,
+  `parametric.SectionSpline()`, `ffd.FreeFormDeformation()`; each has `bar()` for the
+  starting design. **Before step 5's runs:** `codesign.py` (alternation with the trajectory
+  phase), `compare_designs` and saving still take a neural field; they must be generalized
+  to a backend and a design vector first (split step 5: 5a that generalization and the run
+  script, 5b the runs, 5c the table).
+- Within their ranges neither map backend can reach the 4 mm feature limit by squeezing
+  alone (FFD: 8 mm at the 6 mm displacement bound); the ranges, not the feature limit, are
+  what bound them. Say so when comparing with the neural field.
 
 ## Step 0: Thrust 3's step 4 closed out (done)
 
@@ -415,3 +429,77 @@ corner does not move (the mounting zones), which made the whole penalty gradient
 mounting mask was evaluated with JAX on mesh heights inside the traced map.
 
 Suite: 278 passed, 5 skipped, the 9 known errors (56 min, with another user's jobs on the GPU).
+
+## Step 4: the free-form-deformation backend (done)
+
+Code: new `geometry_design/ffd.py` (`FreeFormDeformation`, `Lattice`, `Range`), a second
+subclass of `backend.MapBackend`. Tests: `tests/test_geometry_design_ffd.py` (15, two on the
+GPU).
+
+**The backend.** X' = X + sum B_i(u) B_j(v) B_k(w) d_ijk with clamped cubic B-splines; the
+design is the displacements of the free control points (mm), zero is the bar, and the map is
+linear in the design.
+
+**Lattice resolution and why.** 4 x 4 control points across the 20 mm section, 10 layers
+along the 60 mm between the mounting zones, the 2 layers nearest each zone fixed at zero:
+4 x 4 x 6 x 3 = **288 variables**.
+- Across, four points is one cubic patch, the fewest a cubic spline allows: it can taper,
+  shear, bend, bulge and twist a section, and cannot put two separate features across 20 mm
+  (which a 4 mm feature limit would barely admit).
+- Along, ten layers give seven knot intervals of 8.6 mm: finer than the spline-section
+  backend's 12 mm and about the 10 mm over which the neural field's mounting mask rises.
+- Two fixed layers per end make both the displacement and its axial derivative vanish where
+  the lattice meets a mounting zone, so the zones do not move and the join is smooth. These
+  are the "control points that would move the mounting faces".
+
+**The four checks.**
+
+1. *Jacobian against finite differences*: the Jacobian is constant (identical at two
+   designs); against difference quotients along five random directions at two designs the
+   largest difference is 6.7e-12. The pull-back is its transpose to 1e-10.
+2. *Mounting faces move by nothing*: nodes within a mounting zone are bit-for-bit unmoved at
+   three random designs, and the displacement gradient at the join is below 1e-12.
+3. *Information gradient against same-mesh finite differences* (quadratic 5 mm bar, 10 steps,
+   three directions of 1 mm boundary motion): relative differences 4.1e-7, 4.1e-6, 5.4e-5,
+   held to the neural backend's 2e-4.
+4. *No inverted element over the allowed range*: the range is control displacements within
+   6 mm and a displacement gradient (largest spectral norm at the volume's Gauss points) of
+   at most **0.5**, set from this measurement of the worst element's volume over the volume
+   the map gives it (40 random and layer-alternating designs per size, 5 / 2.5 / 1.6 mm):
+
+   | gradient size | 5 mm | 2.5 mm | 1.6 mm |
+   |---|---|---|---|
+   | 0.3 | 0.79 | 0.77 | 0.80 |
+   | 0.5 | 0.56 | 0.55 | 0.57 |
+   | 0.75 | 0.36 | -0.05 | 0.26 |
+   | 1.0 | -0.77 | folded | folded |
+
+   Tested on 20 designs at the edge of the range on 5 and 2.5 mm meshes (all above 0.2) and
+   one at 1.0 (refused).
+
+Also: the volume is the integral of the map's determinant by Gauss quadrature (5 points per
+knot interval and direction, exact for this piecewise polynomial); a 1.6 mm mesh carried by
+the map has that volume to 2e-4 (5 mm: 3e-4 over); its gradient matches finite differences;
+the thinnest wall is the nearest-sample distance between opposite faces sampled 1 mm apart;
+penalties and report see a squeezed wall and a section outside the envelope; the shared
+optimizer drives it at equal volume on one mesh (GPU, 5 evaluations).
+
+One bug of mine found on the way: derivatives of single B-spline basis elements fail at the
+clamped ends; the basis is now built from one `BSpline` with identity coefficients.
+
+Suite: 291 passed, 2 failed, 5 skipped, the 9 known errors (56 min). Neither failure is in
+this step's code:
+
+- `test_geometry_design_optimize.py::test_a_step_that_helps_only_the_optimization_mesh_is_
+  not_retained`: a flaw of the test. When the optimization mesh is remade the new row
+  carries the validation record of the shape it re-evaluates, and the test counted it
+  twice; whether a remesh falls inside the test's two steps depends on the mesh. The test
+  now counts each judged shape once; passed twice running.
+- `test_geometry_design_codesign.py::test_one_short_round_of_codesign_improves_on_its_start_
+  inside_every_limit`: **a real gap, not fixed here.** The round's final design was assessed
+  at peel 0.683 MPa, over the 0.65 limit of step 2b. Neither phase of the co-design is
+  steered by the new safety measures (see step 2b's note), so a design it produces can
+  break them; whether it does depends on the mesh, which is why the two earlier suite runs
+  passed. Step 5a fixes this (the trajectory phase gets the three measures as constraints,
+  the shape phase as costs or as a refusal at validation) before any design is produced.
+  Until then that test can fail.
