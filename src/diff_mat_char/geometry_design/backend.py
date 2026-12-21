@@ -189,3 +189,104 @@ class NeuralSDF:
             return float(value), np.asarray(ravel_pytree(gradient)[0])
 
         return penalty
+
+
+# ---- backends that are a smooth map of the bar ------------------------------------------------
+
+class MapRealization:
+    """A mesh of the bar carried along by a smooth map ``X -> transform(X, design)``.
+
+    Its connectivity never needs remaking for the map's sake (``remesh_travel`` is infinite):
+    every node follows the design exactly. ``nodes`` refuses a design at which an element has
+    lost four fifths of its volume or more.
+    """
+
+    #: Travel after which the optimizer must remake the mesh: never, for a map.
+    remesh_travel = np.inf
+
+    def __init__(self, backend: "MapBackend", design: np.ndarray, built: tetmesh.GeometrySpecimen):
+        self.backend = backend
+        self.reference = np.array(built.points)  # the bar's corner nodes
+        self.tets = built.tets
+        self.boundary = np.asarray(built.boundary_vertices)
+        self._reference_volumes = tetmesh.tet_volumes(self.reference, self.tets)
+        self.points = self._moved(design)
+        self.specimen = built.specimen.with_rest_positions(self.points)
+        self._start = self.points[self.boundary].copy()
+        on_boundary = jnp.asarray(self.reference[self.boundary])
+        everywhere = jnp.asarray(self.reference)
+        self._jacobian = jax.jit(jax.jacfwd(lambda d: backend.transform(on_boundary, d).reshape(-1)))
+        self._pull = jax.jit(lambda d, g: jax.vjp(lambda v: backend.transform(everywhere, v), d)[1](g)[0])
+
+    def _moved(self, design) -> np.ndarray:
+        return np.asarray(self.backend.transform(jnp.asarray(self.reference), jnp.asarray(design)))
+
+    def nodes(self, design: np.ndarray, check: bool = True) -> np.ndarray:
+        moved = self._moved(design)
+        if check:
+            problem = self.backend.out_of_range(design)
+            if problem:
+                raise MotionError(problem)
+            ratio = self.volume_ratio(design, moved)
+            if ratio < 0.2:
+                raise MotionError(f"an element has {ratio:.2f} of the volume the map gives it")
+        return moved
+
+    def volume_ratio(self, design, moved: np.ndarray | None = None) -> float:
+        """Smallest ratio, over the elements, of an element's volume to what the map's own
+        Jacobian determinant at its centroid would give it: 1 for an affine map, below 1 where
+        straight-edged elements cannot follow the map, negative where one has inverted."""
+        moved = self._moved(design) if moved is None else moved
+        centroids = self.reference[self.tets].mean(axis=1)
+        expected = self._reference_volumes * self.backend.local_volume(centroids, design)
+        return float((tetmesh.tet_volumes(moved, self.tets) / expected).min())
+
+    def motion_jacobian(self, design: np.ndarray) -> np.ndarray:
+        return np.asarray(self._jacobian(jnp.asarray(design)))
+
+    def pull(self, design: np.ndarray, rest_gradient: np.ndarray) -> np.ndarray:
+        return np.asarray(self._pull(jnp.asarray(design), jnp.asarray(rest_gradient)))
+
+    def travel(self, nodes: np.ndarray) -> float:
+        return float(np.linalg.norm(nodes[self.boundary] - self._start, axis=1).max())
+
+
+class MapBackend:
+    """A geometry backend whose specimen is the bar under a smooth map of space.
+
+    A subclass gives ``size`` (number of design variables), ``transform(points, design)`` in
+    JAX (the identity within the mounting zones), ``local_volume(points, design)`` (the map's
+    Jacobian determinant there), ``volume``, ``report``, ``penalties`` and
+    ``out_of_range(design)`` (a message, or ``""``). The design that is the bar is zero. A mesh
+    is the bar's, made afresh by the mesher, with its nodes moved by the map: the mounting
+    faces, their labels and the topology are the bar's by construction.
+    """
+
+    name = "map"
+    size = 0
+
+    def __init__(self, config: sdf.SDFConfig):
+        self.frame = config
+        self._bar = sdf.init_params(config, jax.random.PRNGKey(0))
+
+    def design_of(self, native) -> np.ndarray:
+        return np.asarray(native, dtype=np.float64).reshape(-1)
+
+    def native(self, design):
+        return np.asarray(design, dtype=np.float64)
+
+    def bar(self) -> np.ndarray:
+        return np.zeros(self.size)
+
+    def out_of_range(self, design) -> str:
+        return ""
+
+    def realize(self, design: np.ndarray, *, edge_length: float, quadratic: bool, dt: float) -> MapRealization:
+        built = tetmesh.build_specimen(self.frame, self._bar, edge_length=edge_length,
+                                       grid_spacing=min(2.5, edge_length), dt=dt, quadratic=quadratic)
+        return MapRealization(self, design, built)
+
+    def adopt(self, design: np.ndarray, built) -> MapRealization:
+        """A realization around a mesh of the bar that already exists (``specimen``, ``points``,
+        ``tets``, ``boundary_vertices``)."""
+        return MapRealization(self, design, built)

@@ -519,7 +519,9 @@ def optimize_shape(backend, design, control, options: Options = Options(), *,
                 travel = min(largest, 1.5 * travel)
             elif ratio < 0.25:
                 travel *= 0.5
-            if point.row["travel"] > options.remesh_travel * size - largest:
+            # A realization may say how far it can follow the design before its mesh must be
+            # remade (a map of the bar: any distance); else the neural field's edge-snapping rule.
+            if point.row["travel"] > getattr(mesh[0], "remesh_travel", options.remesh_travel * size) - largest:
                 mesh = remesh(point.design)
                 moved = evaluate(point.design, mesh, "remeshed")
                 if moved is None:
