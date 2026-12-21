@@ -47,12 +47,13 @@ from pathlib import Path
 import jax
 import jax.numpy as jnp
 import numpy as np
+from scipy import linalg
 
-from diff_mat_char.experiment_design import information, optimize, sensitivities
+from diff_mat_char.experiment_design import information, optimize, rollout, sensitivities
 from diff_mat_char.experiment_design.observations import MINI40_SI_40_2, SensorNoise
 from diff_mat_char.experiment_design.trajectory import PoseSpline
 from diff_mat_char.geometry_design import backend as backends
-from diff_mat_char.geometry_design import constraints, information_gradient, sdf, tetmesh
+from diff_mat_char.geometry_design import constraints, information_gradient, safety, sdf, tetmesh
 
 DESIGNS = Path(__file__).resolve().parents[3] / "assets" / "designs"
 GEOMETRY_PATH = DESIGNS / "geometry_d_optimal.npz"
@@ -125,19 +126,31 @@ class Assessment:
     geometry: constraints.GeometryReport
     violations: list[str] = field(default_factory=list)
     vertices: int = 0
+    #: Nonlocal stretch and interface tractions (``safety``): everywhere, mounting zones included.
+    safety: safety.Safety | None = None
 
     @property
     def feasible(self) -> bool:
         return not self.violations
 
 
-def _violations(geometry, usage, stretch, options: Options) -> list[str]:
+def _violations(geometry, usage, stretch, options: Options, safe: safety.Safety | None = None) -> list[str]:
+    """Every hard limit broken, in words. ``safe``: the mesh-convergent measures of ``safety``,
+    judged where they were computed (assessments and validation meshes)."""
     out = geometry.violations(options.hard_limits)
     for name, use in zip(optimize.CONSTRAINT_NAMES, usage):
         if use > 1.0:
             out.append(f"{name} at {100 * use:.1f}% of its limit")
     if stretch > options.hard_limits.max_stretch:
         out.append(f"largest principal stretch {stretch:.3f}, over {options.hard_limits.max_stretch:g}")
+    if safe is not None:
+        limits = options.hard_limits
+        if safe.stretch > limits.max_nonlocal_stretch:
+            out.append(f"nonlocal stretch {safe.stretch:.3f}, over {limits.max_nonlocal_stretch:g}")
+        if safe.peel > limits.max_peel:
+            out.append(f"peel traction {safe.peel:.3f} MPa on a bonded face, over {limits.max_peel:g}")
+        if safe.shear > limits.max_shear:
+            out.append(f"shear traction {safe.shear:.3f} MPa on a bonded face, over {limits.max_shear:g}")
     return out
 
 
@@ -163,13 +176,21 @@ def assess_design(backend, design, control, options: Options = Options(), *,
                                       quadratic=options.quadratic, dt=options.dt)
     spline = _spline(control, options)
     result = sensitivities.tangent_sensitivities(realization.specimen, spline)
-    stretch = constraints.trajectory_stretch(realization.specimen, spline, config=backend.frame)
+    # One more rollout for the deformed states: the pointwise stretch of the designable part
+    # (what the optimizer's cost sees) and the mesh-convergent measures that hold everywhere.
+    specimen = realization.specimen
+    rest = specimen.rest_positions
+    run = rollout.roll_out(specimen, spline.targets(rest[specimen.moving_vertices], specimen.moving_center, options.dt))
+    tets = realization.tets
+    stretch = constraints.max_principal_stretch(
+        realization.points, tets[constraints.designable_tets(backend.frame, realization.points, tets)], run.positions)
+    safe = safety.SafetyMeasures(specimen).over(run.positions)
     info = information.fisher_information(result.jacobian, options.noise)
     usage = np.concatenate([constraints.wrench_usage(result.wrenches, options.rig.wrench),
                             _motion_usage(spline, options)])
     geometry = backend.report(design)
     return Assessment(information.log_det(info), info, usage, stretch, geometry,
-                      _violations(geometry, usage, stretch, options), realization.points.shape[0])
+                      _violations(geometry, usage, stretch, options, safe), realization.points.shape[0], safe)
 
 
 def assess(config: sdf.SDFConfig, params, control, options: Options = Options(), *,
@@ -365,30 +386,37 @@ def optimize_shape(backend, design, control, options: Options = Options(), *,
         damping = options.damping * np.trace(gram) / gram.shape[0] + 1e-30
         return gram + damping * np.eye(gram.shape[0])
 
-    def direction(point: _Point) -> tuple[np.ndarray, np.ndarray | None]:
-        """``(step, restoring)``. ``step`` is the steepest ascent of the merit in the metric of
+    def direction(point: _Point):
+        """``(step, solve)``. ``step`` is the steepest ascent of the merit in the metric of
         boundary motion. In equal-volume mode it is that ascent within the tangent of the
-        constant-volume surface, and ``restoring`` is the metric's shortest direction that
-        changes the volume (used to put a trial back on that surface); else ``None``."""
+        constant-volume surface, and ``solve`` applies the metric's inverse (used to put a
+        trial back on that surface along the shortest volume-changing direction); else ``None``."""
         matrix = metric(point)
-        step = np.linalg.solve(matrix, point.ascent)
         if not options.equal_volume:
-            return step, None
+            return np.linalg.solve(matrix, point.ascent), None
+        factor = linalg.cho_factor(matrix)
+        solve = lambda vector: linalg.cho_solve(factor, vector)
+        step = solve(point.ascent)
         _, normal = backend.volume(point.design)
-        restoring = np.linalg.solve(matrix, normal)
-        return step - (normal @ step) / (normal @ restoring) * restoring, restoring
+        restoring = solve(normal)
+        return step - (normal @ step) / (normal @ restoring) * restoring, solve
 
-    def at_bar_volume(trial: np.ndarray, restoring: np.ndarray | None) -> np.ndarray:
-        """``trial`` moved along ``restoring`` until its volume is the bar's (Newton steps, to a
-        fiftieth of the tolerance; a long step can need several)."""
-        if restoring is None:
+    def at_bar_volume(trial: np.ndarray, solve) -> np.ndarray | None:
+        """``trial`` put back on the bar's volume by Newton steps, each along the metric's
+        shortest volume-changing direction *at the current point* (a direction fixed at the
+        start can turn nearly tangent on a long step, and the iteration then wanders).
+        ``None`` if the volume is not within a fiftieth of the tolerance after eight steps:
+        the caller shortens the step."""
+        if solve is None:
             return trial
         for _ in range(8):
             fraction, normal = backend.volume(trial)
             if abs(fraction - 1.0) < 0.02 * options.volume_tolerance:
-                break
+                return trial
+            restoring = solve(normal)
             trial = trial - (fraction - 1.0) / (normal @ restoring) * restoring
-        return trial
+        fraction, _ = backend.volume(trial)
+        return trial if abs(fraction - 1.0) < 0.02 * options.volume_tolerance else None
 
     def trial_along(point: _Point, step: np.ndarray, realization, travel: float, ceiling: float,
                     restoring: np.ndarray | None = None):
@@ -402,6 +430,9 @@ def optimize_shape(backend, design, control, options: Options = Options(), *,
         scale = min(travel / predicted, ceiling)
         for _ in range(8):
             trial = at_bar_volume(point.design + scale * step, restoring)
+            if trial is None:  # could not be put back on the bar's volume from this far
+                scale *= 0.5
+                continue
             try:
                 after = realization.nodes(trial)[realization.boundary]
             except backends.MotionError:

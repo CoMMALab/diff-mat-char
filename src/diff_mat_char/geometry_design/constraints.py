@@ -43,6 +43,12 @@ class Limits:
     volume_high: float = 1.10
     minimum_feature: float = 4.0
     max_stretch: float = 1.5
+    #: The measures of ``safety``, which hold everywhere, mounting zones included. Assumptions
+    #: (see ``docs/thrust4-progress.md``): the stretch limit is the same number as the
+    #: pointwise one; the traction limits are half the Young's modulus (1.31 MPa).
+    max_nonlocal_stretch: float = 1.5
+    max_peel: float = 0.65  # MPa, normal traction pulling the specimen off a fixture
+    max_shear: float = 0.65  # MPa, tangential traction on a bonded face
     #: Largest mean of ``(|grad phi| - 1)^2`` near the surface: how far from a distance field.
     eikonal: float = 0.1
 
