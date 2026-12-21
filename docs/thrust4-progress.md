@@ -21,8 +21,8 @@ periodic remeshing**.
 | 1 | Representation-independent optimizer; neural SDF behind the interface | **done** (`5c93a8d`) |
 | 2a | Equal-volume mode (volume held at the bar's, for every backend) | **done** (`7f55bab`) |
 | 2b | A stretch measure that converges everywhere (averaged over a fixed radius) and a fixture-interface measure | **done** (`a0d6d3b`): shear and traction converge; stretch and peel still drift by 0.4% and 3.6% per refinement |
-| 2c | Resolution of the connectivity and feature-size checks, stated and tested | next |
-| 3 | Parametric backend: spline cross-sections a(z), b(z), cx(z), cy(z), psi(z) | |
+| 2c | Resolution of the connectivity and feature-size checks, stated and tested | **done** (`f7a602c`) |
+| 3 | Parametric backend: spline cross-sections a(z), b(z), cx(z), cy(z), psi(z) | next |
 | 4 | Free-form-deformation backend | |
 | 5 | Shape designs on the trustworthy objective, three backends, equal volume | |
 | 6 | Density in the solver: per-element factor on energy and mass, with derivatives | |
@@ -133,6 +133,22 @@ Submodule `external/diff-vbd`: branch `experiment-design`.
   bar's volume is refused and the step shortened. With a direction fixed at the start, about
   one run in three simulated a trial at 99.0% to 99.3% volume (always rejected by the hard
   check, never kept).
+
+- From step 2c: resolutions of the mesh-free checks (neural SDF backend's `report`):
+  connectivity 0.5 mm (a narrower crack reads as one piece), feature thickness about 0.01 mm,
+  thin regions from 1 mm across. `minimum_feature` now reads walls exactly instead of up to
+  0.25 mm thick, so a design that sat at "4.0" under the old reading may now read 3.8 and be
+  refused: the penalty aims 1 mm inside the limit, so this should be rare. Every assessment
+  also checks the simulated mesh is one piece. Other backends need their own equivalent
+  checks in `report` (a map-based backend keeps the bar's topology, so connectivity is
+  automatic; feature size is not).
+- **Two flaky tests** (first seen in step 2c's suite run, both pass in isolation, on old and
+  new code): `test_experiment_design_sensitivities.py::test_tangent_sensitivities_match_the_
+  finite_difference_reference` (5.4e-5 against 5e-5) and `test_geometry_design_shape_
+  sensitivity.py::test_wrench_derivative_along_a_field_direction_matches_finite_differences_
+  of_rollouts` (5.3e-4 against 5e-4). They compare a tangent with finite differences of
+  rollouts, which are good to about 1e-4; their tolerances sit at that noise. Not loosened.
+  If one fails in a suite run, rerun it alone before concluding anything.
 
 ## Step 0: Thrust 3's step 4 closed out (done)
 
@@ -284,3 +300,40 @@ note under "What the next iteration must know".
 Suite before the restoration fix: 247 passed, 1 failed (the equal-volume test, 99.0%), 5
 skipped, the 9 known errors. After the fix: the equal-volume test passed three times
 running, and the full suite gave 248 passed, 5 skipped, the 9 known errors (43 min).
+
+## Step 2c: what the sampled checks resolve (done)
+
+Code: `constraints.connected_bodies` (grid 1 mm to 0.5 mm), `minimum_feature` (zero crossing
+interpolated; surface sampled every 1 mm instead of 2), `surface_samples` (nodes chosen by
+estimated distance, value over gradient size, so a scaled field is sampled as densely as a
+distance field), `optimize_geometry.mesh_pieces` and its use in `assess_design`. Tests:
+`tests/test_geometry_design_constraints.py` (+13).
+
+**Measured, on analytic fields with random placements** (the bar with a planar oblique cut;
+the bar with a blind round hole leaving a 2 mm membrane; a slab waist of given thickness):
+
+| check | before | after | stated resolution |
+|---|---|---|---|
+| connectivity: cut caught, of 20 | 1 mm grid: 1.0 mm 20, 0.8 mm 6, 0.6 mm 0, 0.4 mm 0 | 0.5 mm grid: 1.0 / 0.8 / 0.6 / 0.5 mm 20, 0.4 mm 9, 0.3 mm 0 | a gap 0.5 mm wide (and a bound: face-adjacent cell centres are at most the spacing apart along any direction, so a path cannot step over a planar gap that wide) |
+| feature thickness of a waist | 3.6 read 3.75; 3.8, 3.9, 4.0 read 4.00; 4.1 read 4.25 | 3.6, 3.8, 3.9, 3.95, 4.0, 4.05, 4.1 read to 0.001 | 0.01 mm on a distance field |
+| thin patch caught, of 60 | 2 mm sampling: 0.5 mm 57, 0.75 mm 59, 1.0 mm 60, 1.5 mm 59, 2.0 mm 60 | 1 mm sampling: 0.5, 1.0, 1.5, 2.0, 3.0 mm all 60 | a thin region 1 mm across |
+
+**The check.** *A defect just above the stated resolution is caught*: tests with a 0.6 mm cut
+at four orientations (two pieces, not joined), walls of 3.6, 3.9 and 3.95 mm (read within
+0.02 and refused), and 2 mm membranes over patches of 1.0, 1.5 and 4 mm. *What a smaller one
+does* is documented in the docstrings and shown by two tests: a 0.3 mm crack is reported as
+one piece, and a 0.5 mm thin patch that the old 2 mm sampling missed at one placement is not
+reported there (and is found at 1 mm). An earlier claim of mine that the old sampling caught
+every patch down to 0.5 mm came from 20 placements; 60 placements showed the misses.
+
+Cost: `minimum_feature` on the bar takes 1.1 s on CPU with 1 mm sampling (14,400 samples)
+against 0.24 s (2,000 samples).
+
+Suite: 260 passed, 2 failed, 5 skipped, the 9 known errors. The 2 failures are the flaky
+finite-difference tests described under "What the next iteration must know": both passed
+three times running in isolation with this code and once on the previous commit.
+
+**Step 2 as a whole.** Equal volume: met (0.07% under on fresh meshes). Safety measures:
+shear and traction converge, stretch and peel drift by 0.4% and 3.6% per refinement, carried
+as an uncertainty. Check resolutions: stated and tested. Limit values and the averaging
+radius: recorded as assumptions for the user.
