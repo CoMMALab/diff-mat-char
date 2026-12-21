@@ -222,3 +222,67 @@ def test_the_stretch_limit_applies_to_the_part_the_design_can_change():
     stretched[4:8] = rest[4:8] * np.array([1.2, 1.0, 1.0])
     assert constraints.max_principal_stretch(rest, tets, stretched[None]) == pytest.approx(2.0)
     assert constraints.max_principal_stretch(rest, tets[keep], stretched[None]) == pytest.approx(1.2)
+
+
+# ---- Thrust 4, step 2c: what the sampled checks resolve -------------------------------------
+
+def _cut(width, normal, offset=0.0):
+    """The bar with a planar slab ``width`` thick removed across it: two pieces."""
+    normal = jnp.asarray(np.asarray(normal, dtype=float) / np.linalg.norm(normal))
+    centre = jnp.array([0.0, 0.0, Z + offset])
+    return lambda p: jnp.maximum(BAR_FIELD(p), 0.5 * width - jnp.abs(jnp.sum((p - centre) * normal, axis=-1)))
+
+
+def _membrane(diameter, thickness, y=0.0, z=Z):
+    """The bar with a blind round hole from its +x face that leaves ``thickness`` at the -x face."""
+    def field(p):
+        radial = jnp.sqrt((p[..., 1] - y) ** 2 + (p[..., 2] - z) ** 2) - 0.5 * diameter
+        return jnp.maximum(BAR_FIELD(p), -jnp.maximum(radial, (-10.0 + thickness) - p[..., 0]))
+    return field
+
+
+@pytest.mark.parametrize("normal, offset", [((0, 0, 1), 0.13), ((0.3, -0.5, 1), -3.7), ((1, 1, 1), 5.2),
+                                             ((-0.7, 0.2, 1), 0.0)])
+def test_a_cut_just_wider_than_the_grid_spacing_separates_the_pieces(normal, offset):
+    """The stated resolution of the connectivity check is its grid spacing, 0.5 mm."""
+    bodies, joins = constraints.connected_bodies(_cut(0.6, normal, offset), CONFIG)
+    assert bodies == 2 and not joins
+
+
+def test_a_crack_well_under_the_grid_spacing_is_not_seen_and_is_reported_as_one_piece():
+    """What a smaller defect does: it passes. (0.3 mm: none of 20 random cuts was caught.)"""
+    assert constraints.connected_bodies(_cut(0.3, (0.3, -0.5, 1), -3.7), CONFIG) == (1, True)
+
+
+@pytest.mark.parametrize("thickness", [3.6, 3.9, 3.95])
+def test_a_wall_just_under_the_limit_is_read_as_what_it_is(thickness):
+    """Stepping alone read a 3.8 mm wall as 4.0 and let it pass; the crossing is interpolated."""
+    waist = lambda p: jnp.maximum(BAR_FIELD(p), jnp.where(_mid(p, 6.0) < 0, jnp.abs(p[..., 0]) - 0.5 * thickness, -1e3))
+    found = constraints.minimum_feature(waist, CONFIG)
+    assert found == pytest.approx(thickness, abs=0.02)
+    assert found < constraints.LIMITS.minimum_feature
+
+
+@pytest.mark.parametrize("diameter, y, z", [(1.5, 2.3, Z + 7.1), (1.5, -4.4, Z - 11.6), (1.0, 6.1, Z + 20.3),
+                                            (4.0, 0.0, Z)])
+def test_a_thin_membrane_over_a_patch_just_above_the_stated_resolution_is_found(diameter, y, z):
+    """Stated resolution of the feature check: a thin region 1 mm across (surface sampled every
+    1 mm). The second placement is one the old 2 mm sampling missed at 0.5 mm."""
+    assert constraints.minimum_feature(_membrane(diameter, 2.0, y, z), CONFIG) < constraints.LIMITS.minimum_feature
+
+
+def test_coarser_sampling_can_miss_a_small_thin_patch():
+    """What a defect under the resolution does: it is not reported. A 2 mm membrane 0.5 mm
+    across at this placement is missed with the surface sampled every 2 mm (the old default)
+    and found at 1 mm."""
+    field = _membrane(0.5, 2.0, -4.4, Z - 11.6)
+    assert constraints.minimum_feature(field, CONFIG, spacing=2.0) >= constraints.LIMITS.minimum_feature
+    assert constraints.minimum_feature(field, CONFIG) < constraints.LIMITS.minimum_feature
+
+
+def test_a_mesh_in_two_pieces_is_counted_as_two():
+    from diff_mat_char.geometry_design import optimize_geometry
+
+    tets = np.array([[0, 1, 2, 3], [1, 2, 3, 4], [5, 6, 7, 8]])
+    assert optimize_geometry.mesh_pieces(tets, 9) == 2
+    assert optimize_geometry.mesh_pieces(tets[:2], 5) == 1

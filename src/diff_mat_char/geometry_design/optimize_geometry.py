@@ -168,6 +168,13 @@ def _spline(control, options: Options) -> PoseSpline:
     return PoseSpline(jnp.asarray(control.reshape(-1, 6)), options.duration)
 
 
+def mesh_pieces(tets: np.ndarray, nodes: int) -> int:
+    """How many separate bodies a tetrahedral mesh is (nodes joined through shared elements)."""
+    from diff_vbd.solver.newton_mk.stepping import connected_components
+
+    return int(np.unique(connected_components(tets, nodes)).size)
+
+
 def assess_design(backend, design, control, options: Options = Options(), *,
                   edge_length: float | None = None, realization=None) -> Assessment:
     """Mesh the design afresh (or use ``realization``), run the trajectory, and check every hard limit."""
@@ -185,12 +192,18 @@ def assess_design(backend, design, control, options: Options = Options(), *,
     stretch = constraints.max_principal_stretch(
         realization.points, tets[constraints.designable_tets(backend.frame, realization.points, tets)], run.positions)
     safe = safety.SafetyMeasures(specimen).over(run.positions)
+    # The mesh-free connectivity check has a resolution (``constraints.connected_bodies``);
+    # the mesh that was simulated is checked exactly.
+    pieces = mesh_pieces(np.asarray(specimen.problem.mesh.tets), rest.shape[0])
     info = information.fisher_information(result.jacobian, options.noise)
     usage = np.concatenate([constraints.wrench_usage(result.wrenches, options.rig.wrench),
                             _motion_usage(spline, options)])
     geometry = backend.report(design)
-    return Assessment(information.log_det(info), info, usage, stretch, geometry,
-                      _violations(geometry, usage, stretch, options, safe), realization.points.shape[0], safe)
+    violations = _violations(geometry, usage, stretch, options, safe)
+    if pieces != 1:
+        violations.append(f"the simulated mesh is in {pieces} separate pieces")
+    return Assessment(information.log_det(info), info, usage, stretch, geometry, violations,
+                      realization.points.shape[0], safe)
 
 
 def assess(config: sdf.SDFConfig, params, control, options: Options = Options(), *,

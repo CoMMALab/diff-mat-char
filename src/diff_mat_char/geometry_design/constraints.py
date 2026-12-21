@@ -139,8 +139,11 @@ def surface_samples(field: Field, config: sdf.SDFConfig, spacing: float = 2.0) -
     low, high = config.envelope_bounds
     grid = _grid(low - spacing, high + spacing, spacing).reshape(-1, 3)
     value_and_gradient = jax.jit(jax.vmap(jax.value_and_grad(lambda p: field(p[None])[0])))
-    values = np.asarray(field(jnp.asarray(grid)))
-    x = jnp.asarray(grid[np.abs(values) < spacing])
+    # Near the surface by estimated distance, value over gradient size, so that a field that
+    # is not a distance field (scaled, say) is sampled as densely as one that is.
+    values, gradients = value_and_gradient(jnp.asarray(grid))
+    distance = np.abs(np.asarray(values)) / np.maximum(np.linalg.norm(np.asarray(gradients), axis=1), 1e-6)
+    x = jnp.asarray(grid[distance < spacing])
     for _ in range(20):
         value, gradient = value_and_gradient(x)
         x = x - (value / jnp.maximum(jnp.sum(gradient * gradient, axis=1), 1e-12))[:, None] * gradient
@@ -164,13 +167,23 @@ def _along_ray(field: Field, probes, directions):
     return np.asarray(values), np.asarray(jnp.sum(gradients * jnp.asarray(directions), axis=1) / norms)
 
 
-def minimum_feature(field: Field, config: sdf.SDFConfig, reach: float = 8.0, spacing: float = 2.0,
+def minimum_feature(field: Field, config: sdf.SDFConfig, reach: float = 8.0, spacing: float = 1.0,
                     step: float = 0.25) -> float:
     """Smallest thickness of the solid, mm, measured from the surface along the inward normal.
 
     From every surface sample, walk inwards until the field turns positive through an opposing
     wall (``OPPOSING``): that distance is the local thickness. Returns the smallest, or ``reach``
     if nothing is thinner than that.
+
+    Resolution (measured, ``docs/thrust4-progress.md`` step 2c). *Thickness*: the far wall is
+    located by linear interpolation of the field between the last probe inside and the first
+    outside, so a wall of a distance field is read to a hundredth of a millimetre (stepping
+    alone read up to ``step`` too thick: a 3.8 mm wall as 4.0, which passed). *Extent*: the
+    samples are grid nodes within ``spacing`` of the surface, put onto it. With the 1 mm
+    default a 2 mm membrane was found in 60 of 60 random placements at each patch size from
+    0.5 to 3 mm across; the stated resolution is a thin region 1 mm across. With 2 mm sampling
+    (the default until Thrust 4) 1 to 3 of 60 were missed for patches of 0.5 to 1.5 mm. A thin
+    feature that no sample's inward ray crosses is not seen, and is then not reported.
     """
     points, normals = surface_samples(field, config, spacing)
     depths = np.arange(step, reach + 1e-9, step)
@@ -182,7 +195,13 @@ def minimum_feature(field: Field, config: sdf.SDFConfig, reach: float = 8.0, spa
     first = np.argmax(outside, axis=1)
     rows = np.arange(len(points))
     through_wall = outside.any(axis=1) & (cosines.reshape(shape)[rows, first] > OPPOSING)
-    return float(np.where(through_wall, depths[first], reach).min())
+    # Where between the last probe inside and the first outside the field crosses zero. Before
+    # the first probe the field is zero at the surface itself (depth 0).
+    after = values.reshape(shape)[rows, first]
+    before = np.where(first > 0, values.reshape(shape)[rows, np.maximum(first - 1, 0)], 0.0)
+    fraction = np.clip(-before / np.maximum(after - before, 1e-12), 0.0, 1.0)
+    thickness = depths[first] - step * (1.0 - fraction)
+    return float(np.where(through_wall, thickness, reach).min())
 
 
 def feature_probes(field: Field, config: sdf.SDFConfig, limits: Limits = LIMITS, spacing: float = 2.5,
@@ -218,10 +237,18 @@ def feature_penalty(field: Field, config: sdf.SDFConfig, limits: Limits = LIMITS
 
 # ---- topology -----------------------------------------------------------------------------
 
-def connected_bodies(field: Field, config: sdf.SDFConfig, spacing: float = 1.0) -> tuple[int, bool]:
+def connected_bodies(field: Field, config: sdf.SDFConfig, spacing: float = 0.5) -> tuple[int, bool]:
     """``(number of separate solid pieces, whether one piece touches both mounting faces)``.
 
     On a voxel grid, face-connected. A valid specimen gives ``(1, True)``.
+
+    Resolution: ``spacing``. Two face-adjacent cell centres are at most ``spacing`` apart along
+    any direction, so a path of solid cells cannot step over a planar gap at least that wide,
+    whatever its orientation: every cut of 0.5 mm or more separates the pieces here (measured
+    on random oblique cuts: 20 of 20 at 0.5, 0.6, 0.8 and 1.0 mm; 9 of 20 at 0.4 mm; 0 of 20
+    at 0.3 mm). A narrower crack can be missed, and is then reported as one piece. In the other direction, a solid bridge thinner than ``spacing`` can be read
+    as a break: a false alarm, never a false pass. The mesh an assessment simulates is checked
+    for being in one piece as well (``optimize_geometry.assess_design``).
     """
     low, high = config.envelope_bounds
     # Lateral padding so a piece outside the envelope is still seen; no padding along z, so the
