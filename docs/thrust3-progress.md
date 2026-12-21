@@ -83,6 +83,27 @@ replace or measure several of them.
 
 ## What the next iteration must know
 
+- **Steps 1b and 1c in progress (working tree of the submodule, uncommitted).** Done so far:
+  `elastic.cu` (`tet10_weight`, `tet10_store`, `tet10_row_values`), `step.cu` (`nen` from
+  `slots / tets`, `tet10_row`, sizes; quadratic refuses other laws and mesh contact),
+  `kernel.py` (state stride 101), `coarse.bsr_pattern` (N nodes), `kernels.py`
+  (`_quadratic_elastic_blocks` in JAX, `as_linear_blocks` repacking for `pcgb.cu` and
+  `galerkin.cu`, whose C++ is unchanged), `stepping.connected_components`,
+  `problem_builder._validate_mesh` (10 columns, mid-edge nodes at midpoints),
+  `materials.tet_energy` refuses 10 nodes, README section, tests
+  (`QuadraticForwardTests`, `QuadraticBoundaryDrivenTests` in `tests/test_newton_mk.py`;
+  two more in `tests/test_quadratic_tets.py`). The build uses `-fmad=false`, so the linear
+  element's arithmetic does not depend on the code around it.
+  Measured: megakernel against the plain-JAX reference step on a quadratic cantilever,
+  `|x_mk - x_ref| / moved` at most 6e-10 (nu = 0.33) and 9e-9 (nu = 0.49); first Newton
+  update against the independently assembled JAX system 6e-13; tangent against finite
+  differences 2e-9 to 1.8e-7, rest positions 2.5e-8 to 2.9e-8, pull 3.5e-11 to 6.8e-8, plain
+  adjoint against `gradient.py` 3e-16 (same tolerances as the linear tests: 5e-6).
+  `newton_mk_gpu_check.sh`: 74 passed. Still running when this was written, in
+  `/tmp/claude-1010/s/547435053164/scratchpad/work/`: `vbd_1b.log` (diff-vbd full suite) and
+  `outer_1b.log` (this repo's suite). The diff-vbd suite must be run once more after them:
+  `materials.tet_energy`'s guard and two tests were added after it started. Then commit and
+  push the submodule, pin, record, and step 1 is done.
 - **Step 1b, the plan, from reading the kernels.** The megakernel touches the element in few
   places, so this is a contained addition, not a rewrite of `step.cu`:
   - `step.cu`: `tet_store` (per-tet state into `a.ts`, stride `a.tstride`), `tet_row` (one
