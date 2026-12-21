@@ -136,7 +136,9 @@ def test_a_step_that_helps_only_the_optimization_mesh_is_not_retained():
     accepted = [row for row in result.history if row["accepted"] and row["note"] == "trial"]
     assert len(accepted) == 2 and len(seen) == 3  # two steps the optimization mesh liked, each refused
     assert all(row["merit"] > result.history[0]["merit"] for row in accepted)
-    assert [row["validation"]["retained"] for row in result.history if "validation" in row] == [True, False, False]
+    # A row made by remeshing carries the record of the shape it re-evaluates: count each once.
+    judged = [row for row in result.history if "validation" in row and row["note"] != "remeshed"]
+    assert [row["validation"]["retained"] for row in judged] == [True, False, False]
     assert result.best["evaluation"] == 0 and result.validation.mean == pytest.approx(30.0)
     for (w, b), (v, c) in zip(result.params, BAR):
         np.testing.assert_array_equal(np.asarray(w), np.asarray(v))
