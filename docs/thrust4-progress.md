@@ -18,8 +18,8 @@ periodic remeshing**.
 | # | Step | State |
 |---|------|-------|
 | 0 | Close out Thrust 3's step 4 (validation meshes); cut `thrust4-representations` | **done** (`5039910`, `3711863` on `thrust3-objective`) |
-| 1 | Representation-independent optimizer; neural SDF behind the interface | next |
-| 2 | Equal volume and equal safety for every backend (nonlocal stretch, interface measure, check resolutions) | |
+| 1 | Representation-independent optimizer; neural SDF behind the interface | **done** (`5c93a8d`) |
+| 2 | Equal volume and equal safety for every backend (nonlocal stretch, interface measure, check resolutions) | next |
 | 3 | Parametric backend: spline cross-sections a(z), b(z), cx(z), cy(z), psi(z) | |
 | 4 | Free-form-deformation backend | |
 | 5 | Shape designs on the trustworthy objective, three backends, equal volume | |
@@ -72,6 +72,27 @@ Submodule `external/diff-vbd`: branch `experiment-design`.
   ten evaluations: added volume is the easiest gain. Expect equal volume to remove much
   of it.
 
+- From step 1: **how to add a backend.** `geometry_design/backend.py` documents the
+  interface. A backend has `frame` (the `sdf.SDFConfig` of the bar: dimensions, mounting
+  zones, envelope; shared by all), `realize(design, edge_length=, quadratic=, dt=)`,
+  `penalties(options) -> penalty(design) -> (value, gradient)`, `report(design) ->
+  constraints.GeometryReport`, `design_of` / `native`. A realization has `specimen`,
+  `points`, `tets` (corners), `boundary`, `nodes(design, check=)` (raise
+  `backend.MotionError` when the mesh cannot follow), `pull(design, rest_gradient)`,
+  `motion_jacobian(design)` (d boundary nodes / d design: the optimizer's metric) and
+  `travel(nodes)`. Generic entry points: `optimize_geometry.optimize_shape(backend, design,
+  control, options)`, `assess_design`, `validate`. `optimize_geometry(config, params, ...)`
+  and `assess(config, params, ...)` are thin neural-SDF wrappers kept for `codesign`, `demo`
+  and the tests. Not yet behind the interface: `codesign.py` (alternation and its
+  trajectory phase build meshes with `tetmesh` directly), `compare_with_bar`, `save_result`
+  (uses `sdf.save`), `demo.py`: generalize them when step 5 needs them.
+- The optimizer's remesh trigger (`remesh_travel`, a fraction of the mesh size, from the
+  neural SDF's edge snapping) is still applied to every backend. A map-based backend (steps
+  3, 4) does not need remeshing for that reason; let the realization say when it does.
+- To compare two code versions on identical meshes (fTetWild is not reproducible), patch
+  `tetmesh.tetrahedralize` to record or replay its output: the script used was
+  `/tmp/claude-1010/s/547435053164/scratchpad/work/replay.py` (scratch; rewrite if gone).
+
 ## Step 0: Thrust 3's step 4 closed out (done)
 
 Details, numbers and tests are in `docs/thrust3-progress.md` ("Step 4" and "Hand-over to
@@ -79,3 +100,35 @@ Thrust 4"). Check: a step that helps only the optimization mesh is not retained 
 retained validation log det 28.423, 29.025, 29.223, 29.298 on a short run; about 88 s
 added per accepted step. Suite: 230 passed, 5 skipped, the 9 known errors. Pushed on
 `thrust3-objective`; `thrust4-representations` cut from `3711863`.
+
+## Step 1: a representation-independent optimizer (done)
+
+Code: new `geometry_design/backend.py` (the interface, `MotionError`, `NeuralSDF`,
+`NeuralSDFRealization`); `optimize_geometry.py` now has `optimize_shape`, `assess_design`,
+`validate(backend, design, ...)` and `ShapeResult`, working on a flat vector of design
+variables; the field penalties, the mesher call and the mesh motion moved into the backend.
+The mixed information adjoint, the merit, the step control and the validation logic are
+unchanged and shared. Tests: `tests/test_geometry_design_backend.py` (5), one of which
+asserts that the three shared functions contain no call to the field, the mesher or the mesh
+motion.
+
+**Check 1: the same history as before the refactor.** fTetWild is not reproducible, so the
+mesher's output was recorded during a run of the pre-refactor code (`3711863`) and replayed.
+Run: bar, Thrust 1's trajectory, quadratic 5 mm, 7 evaluations, one validation mesh every
+two accepted steps; 6 meshes in all. Largest difference over the 7 evaluations:
+
+| quantity | pre-refactor code replayed (the floor) | refactored code |
+|---|---|---|
+| notes, accept/reject, mesh index, node count | identical | identical |
+| log det | 6.3e-11 | 6.8e-11 |
+| merit | 5.0e-9 | 2.7e-9 |
+| wrench use | 5.1e-11 | 6.4e-11 |
+| stretch | 5.0e-11 | 4.7e-11 |
+| travel (mm) | 1.5e-10 | 1.2e-10 |
+| final weights | 4.0e-11 | 5.4e-11 |
+
+The refactored code differs from the original run by no more than the original code differs
+from itself: within solver repeatability.
+
+**Check 2: the suite.** 235 passed, 5 skipped, the 9 known errors (31 min): the 230 of
+before, unchanged, plus the 5 new tests.
