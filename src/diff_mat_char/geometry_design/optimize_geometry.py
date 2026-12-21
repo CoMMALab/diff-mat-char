@@ -16,7 +16,14 @@ Each update is a step of steepest ascent measured in boundary motion (see
 ``optimize_geometry``), sized so that no boundary node moves more than an eighth of a mesh size,
 and kept only if the merit rose on the same mesh. The mesh follows the field at fixed
 connectivity (``MeshMotion``) and is remade by the mesher before its boundary has travelled a
-quarter of a mesh size. Remeshing is forward-only: no gradient passes through it.
+quarter of a mesh size. Remeshing is forward-only: no gradient passes through it. The method is
+piecewise-differentiable shape optimization with periodic remeshing.
+
+The optimization mesh decides the steps; it does not decide what is kept. With
+``Options.validation_meshes`` set, every few accepted steps the current field is meshed afresh
+several times at the validation size (``validate``), and a shape replaces the retained one only
+if its mean ``log det`` over those meshes is higher and every hard limit holds on each of them
+(``retains``). The optimizer never sees the validation meshes' gradients.
 
     uv run python -m diff_mat_char.geometry_design.optimize_geometry --updates 200 --evaluations 400
     uv run python -m diff_mat_char.geometry_design.optimize_geometry --compare
@@ -51,9 +58,19 @@ class Options:
     """Settings of one geometry optimization. Lengths in mm."""
 
     edge_length: float = 2.5  # tet size the optimizer works on
+    quadratic: bool = False  # ten-node tets (locking-free at nu = 0.45), on every mesh made here
+    #: Fresh meshes of the current field on which a shape is judged before it is retained;
+    #: 0 retains whatever the optimization mesh accepted inside its limits.
+    validation_meshes: int = 0
+    validation_edge_length: float = 2.5
+    validation_every: int = 3  # accepted steps between validations
+    validation_patience: int = 2  # validations in a row without a retained shape, then stop
     updates: int = 40  # accepted steps
     evaluations: int = 120  # rollouts with gradient, accepted or not
-    damping: float = 1.0e-3  # of the mean diagonal of J^T J: regularizes the shape-space metric
+    #: Of the mean diagonal of J^T J: regularizes the shape-space metric. At 1e-3 (Thrust 2) the
+    #: step is so curved that half the trials realize under half the predicted gain; 1e-2 to 1
+    #: realize 0.8 to 1.2 of it until a limit is reached (Thrust 3, step 4).
+    damping: float = 1.0e-2
     smallest_travel: float = 0.004  # of a mesh size: below this a step is not worth a rollout
     update_travel: float = 0.125  # of a mesh size: most a boundary node moves in one update
     #: Of a mesh size: travel since the mesh was made that triggers a remesh. No more than
@@ -125,7 +142,8 @@ def assess(config: sdf.SDFConfig, params, control, options: Options = Options(),
     """Mesh the field afresh (or use ``built``), run the trajectory, and check every hard limit."""
     if built is None:
         built = tetmesh.build_specimen(config, params, edge_length=edge_length or options.edge_length,
-                                       grid_spacing=min(2.5, edge_length or options.edge_length), dt=options.dt)
+                                       grid_spacing=min(2.5, edge_length or options.edge_length), dt=options.dt,
+                                       quadratic=options.quadratic)
     spline = _spline(control, options)
     result = sensitivities.tangent_sensitivities(built.specimen, spline)
     stretch = constraints.trajectory_stretch(built.specimen, spline, config=config)
@@ -135,6 +153,56 @@ def assess(config: sdf.SDFConfig, params, control, options: Options = Options(),
     geometry = constraints.check_geometry(constraints.field_of(config, params), config)
     return Assessment(information.log_det(info), info, usage, stretch, geometry,
                       _violations(geometry, usage, stretch, options), built.points.shape[0])
+
+
+# ---- validation: meshes the optimizer did not see --------------------------------------------
+
+@dataclass
+class Validation:
+    """One shape on several fresh meshes at the validation size."""
+
+    log_dets: list[float]
+    violations: list[str]  # of any of the meshes
+    seconds: float = 0.0
+    edge_length: float = 0.0
+
+    @property
+    def mean(self) -> float:
+        return float(np.mean(self.log_dets))
+
+    @property
+    def sd(self) -> float:
+        return float(np.std(self.log_dets, ddof=1)) if len(self.log_dets) > 1 else float("nan")
+
+    @property
+    def feasible(self) -> bool:
+        return not self.violations
+
+    def record(self) -> dict:
+        return {"log_dets": list(self.log_dets), "mean": self.mean, "sd": self.sd, "violations": list(self.violations),
+                "seconds": self.seconds, "edge_length": self.edge_length}
+
+
+def validate(config: sdf.SDFConfig, params, control, options: Options = Options()) -> Validation:
+    """``assess`` on ``options.validation_meshes`` fresh meshes of size ``options.validation_edge_length``."""
+    started = time.perf_counter()
+    log_dets, violations = [], []
+    for _ in range(options.validation_meshes):
+        result = assess(config, params, control, options, edge_length=options.validation_edge_length)
+        log_dets.append(result.log_det)
+        violations += [v for v in result.violations if v not in violations]
+    return Validation(log_dets, violations, time.perf_counter() - started, options.validation_edge_length)
+
+
+def retains(best: Validation | None, candidate: Validation) -> bool:
+    """Whether ``candidate`` replaces the retained shape: every hard limit holds on every one of
+    its validation meshes, and its mean ``log det`` over them is higher than the retained one's.
+
+    The two means come from different draws of the mesher, so each carries mesh noise (sd over
+    root n); selection on a noisy mean is biased upward, which is why a finished design is
+    assessed again on meshes that took no part in choosing it.
+    """
+    return candidate.feasible and (best is None or candidate.mean > best.mean)
 
 
 # ---- the field's own penalties --------------------------------------------------------------
@@ -165,6 +233,7 @@ class Result:
     best: dict  # its history row
     history: list[dict]  # every evaluation, accepted or not
     options: Options
+    validation: Validation | None = None  # of ``params``, when validation meshes were used
 
 
 @dataclass
@@ -178,7 +247,7 @@ class _Point:
 
 
 def optimize_geometry(config: sdf.SDFConfig, params, control, options: Options = Options(), *,
-                      log=print, checkpoint=None) -> Result:
+                      log=print, checkpoint=None, validator=None) -> Result:
     """Climb ``log det`` in the field's weights under ``control``, inside every constraint.
 
     ``checkpoint(params, row, history)`` is called at every accepted shape that satisfies every
@@ -191,8 +260,19 @@ def optimize_geometry(config: sdf.SDFConfig, params, control, options: Options =
 
     so it does not depend on how the network happens to parametrize the shape. Its length is
     set by how far the boundary actually travels. A step is kept only if the merit, evaluated
-    on the same mesh, went up; otherwise the travel is halved.
+    on the same mesh, went up; otherwise the travel is halved. The travel also follows how well
+    the gradient predicted the step (``ratio`` in the history: realized over predicted change of
+    the merit): the response is strongly curved along this direction (Thrust 3, step 3), so a
+    step that rose by less than a quarter of the prediction is followed by a shorter one.
+
+    With ``options.validation_meshes`` (or a ``validator(params) -> Validation``), what is
+    returned is the last shape that ``retains`` kept, judged on meshes made afresh from the
+    field at the validation size; the run stops after ``validation_patience`` validations in a
+    row that kept nothing.
     """
+    if validator is None and options.validation_meshes > 0:
+        def validator(at):
+            return validate(config, at, control, options)
     spline = _spline(control, options)
     speed, acceleration = _motion_usage(spline, options)
     penalty, inner = _field_penalty(config, options)
@@ -204,7 +284,8 @@ def optimize_geometry(config: sdf.SDFConfig, params, control, options: Options =
     state = {"meshes": 0}
 
     def remesh(at):
-        built = tetmesh.build_specimen(config, at, edge_length=size, grid_spacing=min(2.5, size), dt=options.dt)
+        built = tetmesh.build_specimen(config, at, edge_length=size, grid_spacing=min(2.5, size), dt=options.dt,
+                                       quadratic=options.quadratic)
         motion = mesh_motion.MeshMotion(config, at, built.points, built.tets, built.boundary_vertices)
         state["meshes"] += 1
         # The stretch limit applies to the designable part (``constraints.designable_tets``).
@@ -288,33 +369,75 @@ def optimize_geometry(config: sdf.SDFConfig, params, control, options: Options =
             scale *= max(0.5, travel / moved) * 0.95
         return None
 
+    retained = {"shape": None, "validation": None, "failures": 0, "since": 0}
+
+    def keep(candidate: _Point) -> None:
+        """An accepted shape inside every limit on the optimization mesh: retain it, or (with
+        validation meshes) put it to them first when its turn has come."""
+        if candidate.row["violations"]:
+            return
+        if validator is None:
+            retained["shape"] = (candidate.params, candidate.row)
+        else:
+            if retained["shape"] is not None and retained["since"] < options.validation_every:
+                return
+            if "validation" in candidate.row:  # the same shape, already judged (a remesh)
+                return
+            found = validator(candidate.params)
+            retained["since"] = 0
+            candidate.row["validation"] = found.record()
+            kept = retains(retained["validation"], found)
+            candidate.row["validation"]["retained"] = kept
+            before = retained["validation"]
+            log(f"  validation at {found.edge_length:g} mm: log det {found.mean:.3f} (sd {found.sd:.3f}, "
+                f"{len(found.log_dets)} meshes, {found.seconds:.0f} s)"
+                + ("" if before is None else f" against {before.mean:.3f} retained")
+                + (": retained" if kept else ": NOT retained")
+                + ("" if found.feasible else f"  VIOLATES: {'; '.join(found.violations)}"))
+            if not kept:
+                retained["failures"] += 1
+                return
+            retained["shape"], retained["validation"], retained["failures"] = (candidate.params, candidate.row), found, 0
+        if checkpoint is not None:
+            checkpoint(*retained["shape"], history)
+
+    def exhausted() -> bool:
+        return validator is not None and retained["failures"] >= options.validation_patience
+
     mesh = remesh(params)
     point = evaluate(params, mesh, "start")
     if point is None:
         raise RuntimeError("the starting shape could not be simulated")
     point.row["accepted"] = True
-    accepted_feasible = (point.params, point.row) if not point.row["violations"] else None
+    keep(point)
+    retained["failures"] = 0  # the start is the reference, not an attempt
     largest = options.update_travel * size
     travel, updates, fresh_mesh = largest, 0, True
     ceiling = np.inf  # half the multiple of the step that was last refused from this point
-    if checkpoint is not None and accepted_feasible is not None:
-        checkpoint(*accepted_feasible, history)
-    while updates < options.updates and len(history) < options.evaluations:
-        found = trial_along(point, direction(point), mesh[1], travel, ceiling)
+    while updates < options.updates and len(history) < options.evaluations and not exhausted():
+        step = direction(point)
+        found = trial_along(point, step, mesh[1], travel, ceiling)
         candidate = evaluate(found[0], mesh, "trial") if found is not None else None
+        if candidate is not None:
+            predicted = float(point.ascent @ step) * found[1]
+            candidate.row["ratio"] = (candidate.merit - point.merit) / predicted if predicted > 0.0 else float("nan")
         if candidate is not None and candidate.merit > point.merit:
+            ratio = candidate.row["ratio"]
             point, updates, fresh_mesh, ceiling = candidate, updates + 1, False, np.inf
             point.row["accepted"] = True
-            if not point.row["violations"]:
-                accepted_feasible = (point.params, point.row)
-                if checkpoint is not None:
-                    checkpoint(*accepted_feasible, history)
-            travel = min(largest, 1.5 * travel)
+            retained["since"] += 1
+            keep(point)
+            if not ratio < 0.5:  # well predicted (or no prediction): reach further next time
+                travel = min(largest, 1.5 * travel)
+            elif ratio < 0.25:
+                travel *= 0.5
             if point.row["travel"] > options.remesh_travel * size - largest:
                 mesh = remesh(point.params)
                 moved = evaluate(point.params, mesh, "remeshed")
                 if moved is None:
                     break
+                if "validation" in point.row:
+                    moved.row["validation"] = point.row["validation"]
                 point, fresh_mesh = moved, True
                 point.row["accepted"] = True
             continue
@@ -330,11 +453,17 @@ def optimize_geometry(config: sdf.SDFConfig, params, control, options: Options =
             moved = evaluate(point.params, mesh, "remeshed")
             if moved is None:
                 break
+            if "validation" in point.row:
+                moved.row["validation"] = point.row["validation"]
             point, fresh_mesh, travel, ceiling = moved, True, largest, np.inf
             point.row["accepted"] = True
-    if accepted_feasible is None:
-        raise RuntimeError("no accepted shape satisfied every constraint")
-    return Result(config, accepted_feasible[0], accepted_feasible[1], history, options)
+    if validator is not None and retained["since"] > 0 and not exhausted():
+        retained["since"] = options.validation_every  # the last accepted shape has not been judged yet
+        keep(point)
+    if retained["shape"] is None:
+        raise RuntimeError("no accepted shape satisfied every constraint"
+                           + (" on the validation meshes" if validator is not None else ""))
+    return Result(config, retained["shape"][0], retained["shape"][1], history, options, retained["validation"])
 
 
 def compare_with_bar(config: sdf.SDFConfig, params, control, options: Options = Options(), *,
@@ -373,6 +502,7 @@ def save_result(result: Result, geometry_path=GEOMETRY_PATH, history_path=HISTOR
     record = {
         "options": {k: v for k, v in dataclasses.asdict(result.options).items()
                     if isinstance(v, (int, float, str))},
+        "validation": None if result.validation is None else result.validation.record(),
         "best": result.best, "history": result.history, **(extra or {}),
     }
     Path(history_path).write_text(json.dumps(record, indent=1))
@@ -383,6 +513,12 @@ def main() -> None:
     parser.add_argument("--updates", type=int, default=Options.updates)
     parser.add_argument("--evaluations", type=int, default=Options.evaluations)
     parser.add_argument("--edge-length", type=float, default=Options.edge_length)
+    parser.add_argument("--quadratic", action="store_true", help="ten-node tets on every mesh")
+    parser.add_argument("--damping", type=float, default=Options.damping)
+    parser.add_argument("--validation-meshes", type=int, default=Options.validation_meshes,
+                        help="fresh meshes at --validation-edge-length that decide what is retained (0: none)")
+    parser.add_argument("--validation-edge-length", type=float, default=Options.validation_edge_length)
+    parser.add_argument("--validation-every", type=int, default=Options.validation_every)
     parser.add_argument("--trajectory", default="optimized", help="name in the Thrust 1 design file")
     parser.add_argument("--start", type=Path, default=None, help="a saved geometry to continue from (default: the bar)")
     parser.add_argument("--out", type=Path, default=GEOMETRY_PATH)
@@ -402,7 +538,9 @@ def main() -> None:
             record["comparison"][f"{size:g}"] = result
             args.out.with_suffix(".json").write_text(json.dumps(record, indent=1))
         return
-    options = Options(updates=args.updates, edge_length=args.edge_length, evaluations=args.evaluations)
+    options = Options(updates=args.updates, edge_length=args.edge_length, evaluations=args.evaluations,
+                      quadratic=args.quadratic, damping=args.damping, validation_meshes=args.validation_meshes,
+                      validation_edge_length=args.validation_edge_length, validation_every=args.validation_every)
     if args.start is None:
         config = sdf.SDFConfig()
         params = sdf.init_params(config, jax.random.PRNGKey(0))

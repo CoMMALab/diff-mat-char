@@ -251,7 +251,10 @@ def max_principal_stretch(rest_positions: np.ndarray, tets: np.ndarray, position
     rest_edges = np.swapaxes(rest[:, 1:] - rest[:, :1], 1, 2)  # columns are edge vectors
     inverse = np.linalg.inv(rest_edges)
     worst = 0.0
-    for frame in np.asarray(positions).reshape(-1, *rest_positions.shape):
+    positions = np.asarray(positions)
+    # ``positions`` may hold more nodes than ``rest_positions`` (the mid-edge nodes of ten-node
+    # tets come after the corners): ``tets`` indexes corners, so the extra ones are not read.
+    for frame in positions.reshape(-1, positions.shape[-2], 3):
         now = frame[tets]
         gradient = np.swapaxes(now[:, 1:] - now[:, :1], 1, 2) @ inverse
         worst = max(worst, float(np.linalg.svd(gradient, compute_uv=False)[:, 0].max()))
@@ -334,7 +337,7 @@ def trajectory_stretch(specimen, spline, solver=None, config: sdf.SDFConfig | No
 
     problem = specimen.problem
     rest = specimen.rest_positions
-    tets = np.asarray(problem.mesh.tets)
+    tets = np.asarray(problem.mesh.tets)[:, :4]  # of a ten-node tet, its corners: the affine part
     if config is not None:
         tets = tets[designable_tets(config, rest, tets)]
     targets = spline.targets(rest[specimen.moving_vertices], specimen.moving_center, float(problem.solver.dt))

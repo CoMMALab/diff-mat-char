@@ -89,7 +89,8 @@ def optimize_shape_trajectory(config: sdf.SDFConfig, params, start, options: geo
     mesh, the search still runs: COBYQA moves towards feasibility first.
     """
     built = tetmesh.build_specimen(config, params, edge_length=options.edge_length,
-                                   grid_spacing=min(2.5, options.edge_length), dt=options.dt)
+                                   grid_spacing=min(2.5, options.edge_length), dt=options.dt,
+                                   quadratic=options.quadratic)
     problem = ShapeDesignProblem(built.specimen, duration=options.duration, noise=options.noise, limits=options.rig,
                                  config=config, wrench_target=options.wrench_target,
                                  stretch_target=options.stretch_target)

@@ -96,3 +96,48 @@ def test_a_short_run_only_keeps_steps_that_raise_the_merit_and_ends_inside_every
     assert moved > 0.0
     report = constraints.check_geometry(constraints.field_of(CONFIG, result.params), CONFIG)
     assert report.violations() == []
+
+
+# ---- Thrust 3, step 4: validation meshes decide what is retained ----------------------------
+
+def _validation(*log_dets, violations=()):
+    return optimize_geometry.Validation(list(log_dets), list(violations), 1.0, 2.5)
+
+
+def test_a_shape_is_retained_only_if_its_validation_mean_rose_and_every_limit_holds_there():
+    best = _validation(30.0, 30.1, 30.2)
+    assert optimize_geometry.retains(None, best)
+    assert optimize_geometry.retains(best, _validation(30.2, 30.3, 30.4))
+    assert not optimize_geometry.retains(best, _validation(29.9, 30.0, 30.1))
+    assert not optimize_geometry.retains(best, _validation(30.0, 30.1, 30.2))  # equal is not an improvement
+    # Higher, but one validation mesh is over a hard limit.
+    assert not optimize_geometry.retains(best, _validation(31.0, 31.0, 31.0, violations=["Fy at 101.0% of its limit"]))
+    assert not optimize_geometry.retains(None, _validation(31.0, violations=["largest principal stretch 1.6, over 1.5"]))
+    assert best.mean == pytest.approx(30.1) and best.sd == pytest.approx(0.1)
+    assert best.record()["mean"] == pytest.approx(30.1)
+
+
+@needs_ftetwild
+@pytest.mark.cuda
+def test_a_step_that_helps_only_the_optimization_mesh_is_not_retained():
+    """The optimization mesh accepts steps (its merit rises), but the validation meshes say every
+    later shape is worse than the start: the start is what is returned, and the run stops after
+    ``validation_patience`` validations that kept nothing."""
+    options = optimize_geometry.Options(edge_length=5.0, updates=6, evaluations=10, validation_every=1,
+                                        validation_patience=2)
+    seen = []
+
+    def validator(params):
+        seen.append(params)
+        return _validation(30.0 - 0.1 * (len(seen) - 1))  # the first one (the start) is the best there will be
+
+    result = optimize_geometry.optimize_geometry(CONFIG, BAR, _control(), options, log=lambda *_: None,
+                                                 validator=validator)
+    accepted = [row for row in result.history if row["accepted"] and row["note"] == "trial"]
+    assert len(accepted) == 2 and len(seen) == 3  # two steps the optimization mesh liked, each refused
+    assert all(row["merit"] > result.history[0]["merit"] for row in accepted)
+    assert [row["validation"]["retained"] for row in result.history if "validation" in row] == [True, False, False]
+    assert result.best["evaluation"] == 0 and result.validation.mean == pytest.approx(30.0)
+    for (w, b), (v, c) in zip(result.params, BAR):
+        np.testing.assert_array_equal(np.asarray(w), np.asarray(v))
+        np.testing.assert_array_equal(np.asarray(b), np.asarray(c))
