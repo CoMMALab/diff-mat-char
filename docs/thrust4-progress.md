@@ -28,9 +28,9 @@ periodic remeshing**.
 | 5b | The runs: three backends, shape under the bar's best trajectory and joint, equal volume | **done** (`dae4bae`) |
 | 5c | The table at 2.5 and 1.8 mm; which of Thrust 2's claims survive | **done** |
 | 5c2 | Repair the joint designs that fail at 1.8 mm on 1.8 mm meshes | **closed**: sections needed none; neural abandoned on the user's instruction |
-| 5d | Animations of the final shape designs (user request, 2026-12-21: "Animate when finalized"): bar, spline sections, FFD; not the neural designs | |
-| 6 | Density in the solver: per-element factor on energy and mass, with derivatives | |
-| 7 | The density design problem; what low density does to the solver | |
+| 5d | Animations of the final shape designs (user request): bar, spline sections, FFD; not the neural designs | **done** |
+| 6 | Density in the solver: per-element factor on energy and mass, with derivatives | in progress (started early on the user's instruction while 5d renders) |
+| 7 | The density design problem; what low density does to the solver | in progress (started early on the user's instruction; study queued on linbox03) |
 | 8 | Topology optimization (fixed trajectory, then joint) | |
 | 9 | Reconstruct the solid and judge it | |
 | 10 | The ablation table | |
@@ -792,3 +792,108 @@ bar under Thrust 1's trajectory.
 Check: the table exists at both sizes with means and sds; the three claims are stated.
 Tests: `tests/test_geometry_design_designs.py` 6 passed after adding `fine_repair` (the
 full suite was read at 5b; nothing else changed).
+
+## Step 5d: animations of the shape designs (done)
+
+`geometry_design/animate.py --thrust4` (new mode): every design of `designs.saved_designs`
+but the neural ones (`--with-neural` adds them), realized by its backend on quadratic tets at
+2.5 mm, simulated under its own trajectory, rendered with the existing Blender renderer.
+diff-vbd's exporter reads four-node tets only, so `export_corner_motion` writes the same
+archive from the corner nodes (flat facets; mid-edge nodes are not drawn).
+
+Rendered 2026-12-22, 101 frames each, about 18 min a video, in `runs/thrust4_animations/`
+(git-ignored, like the earlier animations): `bar_Thrust_1_trajectory.mp4`,
+`bar_its_best_trajectory.mp4`, `sections_shape.mp4`, `sections_joint.mp4`, `ffd_shape.mp4`,
+`ffd_joint.mp4`. Peak wrench in the simulated motions (N, N mm): 17.0 / 424, 14.4 / 608,
+13.8 / 650, 14.3 / 662, 14.0 / 629, 14.3 / 694. Check: all six files written; one frame of
+two of them looked at (the specimen, bending, in frame).
+
+## Step 6: density in the solver (in progress)
+
+**What diff-vbd already offers (read from `newton_mk/kernel.py`, `tangent.py`,
+`setup/topology.py` and the README, 2026-12-22).**
+- Stiffness per element: the megakernel is handed `mu` and `lam` broadcast to one value per
+  tet (`kernel.py`, the `jnp.broadcast_to(material.mu, (nt,))` arguments), so per-tet Lame
+  parameters already run in the forward solve, linear and ten-node tets alike. Scaling both
+  by a factor `a` keeps Poisson's ratio and scales the stable Neo-Hookean energy by `a`
+  (its rest-length shift depends on `mu / lam` only).
+- Mass per node: the kernel takes `topology.mass`, one lumped mass per node, whatever built
+  it. A consistent density factor is a different lumped mass vector: each tet's mass times
+  its factor, shared out by the element's lumping weights (`TET10_CORNER_MASS`,
+  `TET10_EDGE_MASS` for ten-node tets).
+- Forward derivatives: `StepLinearization.tangent` takes `d_mu`, `d_lam` shaped like the
+  material's (per tet when it is per tet). No direction for the mass.
+- Reverse derivatives: `StepLinearization.pull` returns cotangents of the previous state,
+  the rest positions and each tangent's previous-state inputs. It returns NO cotangent of
+  `mu`, `lam`, the mass, or of a tangent's own `d_mu`, `d_lam`. The gradient of log det
+  with respect to element factors needs all four: the factors enter the stiffness, the
+  mass, and the direction of the tangent with respect to the global modulus
+  (`d_mu = a` per tet).
+
+**What each option costs.**
+- (A, chosen) Extend the JAX-level derivative rules in `tangent.py`: a mass direction in
+  `tangent`, and from `pull`, behind `material=True`, the cotangents of `mu`, `lam`, the
+  nodal mass and each tangent's `d_mu`, `d_lam`. No CUDA change, no rebuild, the default
+  path untouched. The factor-to-(mu, lam, mass) chain rule lives in diff-mat-char. Cost:
+  a few extra reverse-mode outputs per pull.
+- (B) A dedicated per-element factor inside the megakernel's element. Not needed: (A)
+  already covers "a per-element scalar on energy and mass", so the stop-and-ask condition
+  of this step does not apply.
+
+**Done so far (uncommitted in `external/diff-vbd`, branch `experiment-design`; verified on
+linbox03 because linbox01's GPU was rendering).**
+- `tangent.py`: `tangent(d_mass=...)`; `pull(..., material=True)` returns `mu`, `lam`,
+  `mass` and `direction_materials` (per tangent: cotangents of its `d_mu`, `d_lam`) in
+  `StepPullback`; the plain `pull` is a separate rule and unchanged.
+- `setup/topology.py`: `build_lumped_masses(rest, tets, weights=None)`: per-tet weights.
+- **A bug found and fixed in `solver/potential.py::elastic_potential`:** with Lame
+  parameters given per tet, the JAX energy closed over the whole array inside the per-tet
+  `vmap`, so every tet got every tet's value (the energy came out as a sum over a
+  tets-by-tets product). The megakernel was right; the JAX reference, which the tangent,
+  the adjoint and `reaction_forces` differentiate, was wrong. Measured before the fix: at
+  the kernel's converged state the JAX free residual was 0.19 to 0.39 of a largest
+  gradient entry of 0.43 to 0.50 with per-tet arrays (even arrays of equal values), against
+  6e-8 to 1e-7 with scalars; after it, 5e-8 to 1e-7 in both. Scalar materials take the old
+  code path, untouched.
+- Three new tests in `BoundaryDrivenTests` (run again on ten-node tets by
+  `QuadraticBoundaryDrivenTests`). Measured, linear / quadratic:
+  unit factors against the plain step 0.0 / 0.0 (the plain step repeats to 0.0);
+  tangent along the factors: position 1.0e-8 / 6.2e-8, reaction 5.8e-9 / 2.5e-8; along the
+  mass: position 1.9e-8 / 4.4e-8, reaction 1.3e-7 / 3.2e-7 (limit 5e-6, the existing
+  tangent tests' own);
+  pull: mu 9.7e-10 / 1.1e-7, lam 1.1e-9 / 2.2e-8, mass 1.8e-8 / 2.1e-7 (limit 5e-6);
+  tangents' d_mu, d_lam 5e-12 to 2.5e-10 (limit 1e-7).
+- STILL TO DO for the check: diff-vbd's whole suite and `tools/newton_mk_gpu_check.sh` on
+  linbox01 (needs nvcc; wait for the render to finish, never beside another GPU job), then
+  commit and push the submodule, then the pin here. The rollout-level plumbing in
+  diff-mat-char (log det gradient with respect to element factors) belongs to step 7/8.
+
+## Step 7: the density design problem (in progress)
+
+Uncommitted, written while step 6's suite ran (the user asked for it).
+- `experiment_design/specimen.py`: `Specimen.factors`, `nominal`, `material_parameters`,
+  `with_factors(factors)` (per-tet mu, lam and the lumped masses with per-tet weights);
+  `with_material` keeps the factors. `sensitivities.py`: the tangent with respect to a
+  nominal modulus has direction `factors` per tet (it was `ones`, right only when uniform).
+- `geometry_design/density.py` (new): `background(config, spacing, envelope=True)`: the
+  30 x 30 x 80 envelope on a regular grid, six Kuhn tets a cube, made quadratic by the
+  specimen; the grid's planes include the bar's faces and the mount zones' ends, so the
+  spacing must divide 5 mm (10, 5, 2.5; 10/3 does NOT: it puts no plane at +-10, caught by
+  the bar's volume coming out 28,444 instead of 32,000 mm^3, now refused). Mount zones
+  fixed: density 1 inside the bar's section, 0 outside; the held node sets are the bar's
+  end faces. `filter_matrix` (cone, by volume), `project` (tanh, `beta`, `eta`),
+  `physical_density`, `interpolate` (`a_min + (1 - a_min) rho^p`), `volume_fraction`,
+  `specimen`, `evaluate`, `study`.
+- CHOICES MADE HERE (state them in the README): the same factor `a(rho)` on stiffness and
+  mass, so an empty element keeps the solid's wave speed and has no slow local modes;
+  filter radius 1.5 grid spacings by default; p = 3; eta = 0.5.
+- Grid sizes: 10 mm 3 x 3 x 8 cells; 5 mm 833 corner nodes, 3,456 tets (2,592 designable);
+  2.5 mm 5,577 corner nodes, 27,648 tets (20,736 designable).
+- Running: `density --study` on linbox03 (`~/t4logs/density_study.log`, record
+  `~/t4logs/thrust4_density.json`; copy it to `docs/figures/thrust4_density.json`): at 10,
+  5, 2.5 mm, the bar meshed alone on the same elements, then the bar in void and a
+  perforated bar in void at a_min 1e-1, 1e-2, 1e-3, 1e-4, 1e-6, each with log det under
+  the bar's best trajectory, Newton passes, CG iterations, failures, and min det F / max
+  stretch of the solid and the empty elements.
+- Not yet written: tests for `density.py` and for `Specimen.with_factors`; the tangent
+  against finite differences on a specimen with factors.
