@@ -137,6 +137,27 @@ def joint_design(name: str, options: geometry.Options = OPTIONS, *, rounds: int 
     return codesign.ShapeDesign(backend, shape.design, control), record
 
 
+def fine_repair(name: str, options: geometry.Options = OPTIONS, *, edge_length: float = 1.8, shrink: float = 0.98,
+                attempts: int = 12, log=print):
+    """Backend ``name``'s joint design with its trajectory repaired on fresh meshes of the
+    finer reporting size.
+
+    The joint runs repair on 2.5 mm meshes. A design can pass there and break a pointwise
+    limit at 1.8 mm, where a local collapse at the mount's edge is resolved that the coarser
+    mesh does not see (measured for the neural and spline-section joint designs). This is
+    the same repair, on the meshes that count; the shape is not touched.
+    """
+    shape = codesign.load_shape(design_path(name, "joint"), sdf.SDFConfig())
+    fine = dataclasses.replace(options, validation_edge_length=edge_length)
+    started = time.perf_counter()
+    control, found, shrinks = repair(shape.backend, shape.design, shape.control, fine, shrink=shrink,
+                                     attempts=attempts, log=log)
+    record = {"mode": "joint_fine", "variables": shape.backend.size, "repaired_at": edge_length, "shrink": shrink,
+              "shrinks": shrinks, "scale": shrink ** shrinks, "validation": found.record(),
+              "seconds": time.perf_counter() - started}
+    return codesign.ShapeDesign(shape.backend, shape.design, control), record
+
+
 def saved_designs() -> dict[str, codesign.ShapeDesign]:
     """Every design this script has saved, and the bar under Thrust 1's and its own best trajectory."""
     config = sdf.SDFConfig()
@@ -145,7 +166,7 @@ def saved_designs() -> dict[str, codesign.ShapeDesign]:
     if BAR_TRAJECTORY.exists():
         out["bar, its best trajectory"] = codesign.ShapeDesign(bar, bar.bar(), load_bar_trajectory())
     for name in BACKENDS:
-        for mode in ("shape", "joint"):
+        for mode in ("shape", "joint", "joint_fine"):
             if design_path(name, mode).exists():
                 out[f"{name}, {mode}"] = codesign.load_shape(design_path(name, mode), config)
     return out
@@ -181,7 +202,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--bar-trajectory", action="store_true", help="find the bar's best trajectory and save it")
     parser.add_argument("--backend", choices=sorted(BACKENDS))
-    parser.add_argument("--mode", choices=("shape", "joint"), default="shape")
+    parser.add_argument("--mode", choices=("shape", "joint", "joint_fine"), default="shape",
+                        help="joint_fine: the saved joint design, its trajectory repaired on 1.8 mm meshes")
     parser.add_argument("--evaluations", type=int, default=40, help="shape evaluations (shape mode)")
     parser.add_argument("--rounds", type=int, default=1)
     parser.add_argument("--trajectory-evaluations", type=int, default=100)
@@ -201,6 +223,8 @@ def main() -> None:
         path = design_path(args.backend, args.mode)
         if args.mode == "shape":
             shape, record = shape_design(args.backend, evaluations=args.evaluations)
+        elif args.mode == "joint_fine":
+            shape, record = fine_repair(args.backend)
         else:
             def checkpoint(current, phases):
                 codesign.save_shape(path.with_name(path.stem + "_partial.npz"), current, {"phases": phases})

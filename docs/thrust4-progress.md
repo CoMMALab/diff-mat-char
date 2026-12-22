@@ -26,8 +26,9 @@ periodic remeshing**.
 | 4 | Free-form-deformation backend | **done** (`a88a395`) |
 | 5a | Co-design for any backend, steered by the safety limits (peel, shear, nonlocal stretch) in both phases; run script | **done** (`93ffdfb`) |
 | 5b | The runs: three backends, shape under the bar's best trajectory and joint, equal volume | **done** (`dae4bae`) |
-| 5c | The table at 2.5 and 1.8 mm; which of Thrust 2's claims survive | |
-| 5d | Animations of the final shape designs (user request, 2026-12-21: "Animate when finalized") | |
+| 5c | The table at 2.5 and 1.8 mm; which of Thrust 2's claims survive | **done** |
+| 5c2 | Repair the joint designs that fail at 1.8 mm on 1.8 mm meshes | **closed**: sections needed none; neural abandoned on the user's instruction |
+| 5d | Animations of the final shape designs (user request, 2026-12-21: "Animate when finalized"): bar, spline sections, FFD; not the neural designs | |
 | 6 | Density in the solver: per-element factor on energy and mass, with derivatives | |
 | 7 | The density design problem; what low density does to the solver | |
 | 8 | Topology optimization (fixed trajectory, then joint) | |
@@ -66,6 +67,18 @@ Submodule `external/diff-vbd`: branch `experiment-design`.
   Poisson ratio is 0.45, where it converged. The user may overrule this.
 
 ## What the next iteration must know
+
+- **USER DECISION, 2026-12-22: "Abandon the neural design route."** No more compute or
+  development goes into neural SDF designs: no re-run of its joint design, no repair, no
+  animation of it, and it is not a candidate in later steps (the topology solid of step 9
+  is compared with the bar, spline sections and FFD). What was measured stays in the
+  record and in the tables, labelled as such, because a negative result is a result. The
+  backend's code and tests stay in the repository unchanged. This overrides the loop
+  prompt's "the neural SDF backend keeps its architecture" and step 10's "neural SDF ...
+  with its jointly optimized trajectory": the ablation lists the neural rows as measured
+  in 5c and marks the joint one as failed. My reading of the instruction; if the user meant
+  only "stop the repair", the shape-only design (31.30, valid) is still there to use.
+
 
 - Read first, once: "What the next iteration must know" and every finished step in
   `docs/thrust3-progress.md`; "Open questions" in `docs/thrust2-progress.md`.
@@ -225,6 +238,52 @@ Submodule `external/diff-vbd`: branch `experiment-design`.
   or thin feature the 2.5 mm mesh does not resolve is the guess, NOT verified) and whether
   the 5 mm / 2.5 mm meshes the optimizer and validation used simply cannot see it. Do not
   report the neural joint design's 2.5 mm number as a result until this is understood.
+- **5c in progress: where the neural joint design's stretch peaks (measured 2026-12-22,
+  one mesh per size, scratch script `diag_neural.py`).** At 2.5 mm: no designable tet over
+  1.5, peak 1.433 at the moving mount's edge (z about 69 of 80; the mount zone starts at
+  70), min det F 0.55. At 1.8 mm: peak 1.744, only 4 of 44,456 designable tets over 1.5,
+  all at ONE corner of the section at the moving mount's edge, (x, y, z) about (-9.7, 9, 69),
+  at steps 49 to 77 of 100, with det F down to 0.17 to 0.24 there (crushed, not stretched:
+  the "largest principal stretch" is of a nearly collapsed tet). Those tets are well shaped
+  (quality 0.2 to 0.45), so it is not a sliver. The nonlocal stretch is 1.404 / 1.411 at
+  2.5 / 1.8 mm and peel, shear are unchanged: the averaged measures do not see it. So it
+  is a local crushing at the re-entrant corner where the bonded mount meets the free
+  surface, which the 2.5 mm mesh does not resolve, i.e. the pointwise limit near the mount
+  edge is not mesh-converged for this design and trajectory (step 2b measured the same
+  kind of drift for the bar, far milder). Not yet explained: why the log det also moves
+  (31.93 at 2.5 mm; 32.13 to 32.87 at 1.8 mm). Running: a scan of the trajectory scale on
+  one 1.8 mm mesh for neural joint (local, `scan_neural.log`) and for sections joint then
+  neural joint (linbox03, `~/t4logs/scan.log`), to see how much shrinking a repair at
+  1.8 mm would need. Plan: 5c states the table as measured (both joint designs marked as
+  failing at 1.8 mm); if the scan shows a modest shrink is enough, a repair of those two
+  on 1.8 mm meshes is a further sub-step (the repair already exists, only at 2.5 mm).
+- **The scale scan (one 1.8 mm mesh each).** Neural joint, trajectory scaled by 1.00 / 0.95
+  / 0.90 / 0.80: log det 32.378 / 32.061 / 31.721 / 30.537; pointwise stretch 2.434 /
+  2.442 / 2.465 / 1.379; nonlocal 1.407 / 1.390 / 1.372 / 1.336. The pointwise stretch does
+  NOT fall with the scale until it disappears between 0.90 and 0.80: the corner collapse is
+  a snap (a local instability, present or absent), not a smooth strain, which is also why
+  the log det is not mesh-stable there. At 0.80 the design reads 30.54, BELOW the bar's
+  best (30.63), so the neural joint design's standing depends entirely on where between
+  0.80 and 0.90 it becomes feasible. Sections joint at 1.00 / 0.98 / 0.96: log det 31.271 /
+  31.132 / 30.992, pointwise stretch 1.496 / 1.487 / 1.477 (each 2% costs 0.14).
+- **5c2 running (started 10:20 on 2026-12-22).** `designs.fine_repair` (new, uncommitted in
+  `designs.py`): the saved joint design, its trajectory shrunk 2% at a time until it is
+  inside every limit on three fresh 1.8 mm meshes; saved as `t4_<backend>_joint_fine.npz`
+  and picked up by `saved_designs` as "<backend>, joint_fine". Sections locally
+  (`run_sections_joint_fine.log`), neural on linbox03 (`~/t4logs/run_neural_joint_fine.log`,
+  up to 12 shrinks, about 20 min each). Then `--compare` again (it only adds the new rows).
+  This is the existing repair on the finer mesh, not a new control; the shapes are untouched.
+- **5c2 so far (11:01).** Sections joint: the repair found it inside every limit at scale
+  1.000 on three fresh 1.8 mm meshes (31.260 +- 0.017, stretch below 1.5), so nothing was
+  changed and the redundant `t4_sections_joint_fine.*` was deleted. With the comparison's
+  three and the scan's one, that design is over the stretch limit on 1 of 7 meshes at
+  1.8 mm (1.511): it sits ON the limit, and is to be reported as marginal, not repaired.
+  Neural joint, second scan mesh (linbox03), scale 1.00 / 0.95 / 0.90 / 0.80: log det
+  32.264 / 32.018 / 31.501 / 30.564, pointwise stretch 2.131 / 1.828 / 1.533 / 1.403. On
+  this mesh the stretch falls smoothly with the scale, so "a snap" (previous note) is true
+  of one mesh and not of the other: what is established is only that the peak is local,
+  mesh-dependent and gone by 0.80. The neural repair's first reading at scale 1.000:
+  32.324 +- 0.211 with stretch 2.117 to 3.046 and Fy to 105.4%; it is shrinking.
 - **Step 5b is done; 5c is next and its measurement already exists.** The comparison ran on
   linbox03 and its record is `assets/designs/t4_comparison.json` (copied here, not yet
   committed; commit it with 5c). 5c is the explanation and the statement, not more runs,
@@ -678,3 +737,58 @@ Already measured for 5c (fresh meshes, `assets/designs/t4_comparison.json`), mea
 
 The neural joint design is not a result yet: see the note under "What the next iteration
 must know".
+
+## Step 5c: the comparison, and what survives (done)
+
+The table is in the step 5b section (fresh meshes, 5 at 2.5 mm and 3 at 1.8 mm, record
+`assets/designs/t4_comparison.json`). What it shows, with the follow-up measurements:
+
+**Thrust 2's three claims, on the trustworthy objective, at equal volume.**
+1. *A shape beats the bar.* SURVIVES, for all three backends, at both sizes, inside every
+   limit: under the bar's best trajectory the bar reads 30.60 / 30.63 (2.5 / 1.8 mm), spline
+   sections 30.99 / 31.00, FFD 30.99 / 31.01, neural 31.30 / 31.30. Gains +0.39, +0.39,
+   +0.70 at 2.5 mm, against sds of 0.003 to 0.016.
+2. *The joint design beats the shape alone.* SURVIVES for FFD (31.46 / 31.53 against 30.99 /
+   31.01), nearly all of it from the trajectory. HOLDS AT 2.5 mm for spline sections
+   (31.25 against 30.99) but at 1.8 mm that design sits on the stretch limit: over it on 1
+   of 7 meshes (1.511). FAILS for the neural backend (below).
+3. *The joint design beats the trajectory alone.* SURVIVES for FFD (+0.86 / +0.90 over the
+   bar's best trajectory) and, with the same caveat, for spline sections (+0.65 / +0.64).
+
+**Between the backends.** Spline sections (40 variables) and FFD (288) are the same as
+shapes within noise (30.989 +- 0.012 against 30.992 +- 0.007): the lattice earns nothing
+over the splines for the shape alone. As joint designs FFD is +0.21 / +0.26 ahead and has
+margin on the stretch limit (1.46 to 1.47) where the sections design has none. The neural
+shape is +0.31 ahead of both as a shape, outside the noise, so the neural representation
+did earn its place for the shape alone; that is the only thing it is shown to do.
+
+**The neural joint design failed, and why.** At 2.5 mm it read 31.93 +- 0.03 inside every
+limit; at 1.8 mm 32.40 +- 0.41 with a largest stretch of 2.0 to 2.4 and Fy to 104%. The
+peak is a handful of tets (4 of 44,456) at one corner where the bonded moving mount meets
+the free surface, crushed to 17 to 24% of their volume mid-trajectory; the 2.5 mm mesh
+does not resolve it and the averaged measures (nonlocal stretch 1.40 / 1.41, peel, shear)
+do not see it. Shrinking the trajectory on three fresh 1.8 mm meshes each time (scale: log
+det, worst stretch): 1.000: 32.32, 3.05; 0.980: 32.43, 2.75; 0.960: 32.05, 1.90; 0.941:
+31.96, 1.74; 0.922: 31.63, 1.97; 0.904: 31.59, 1.74; 0.886: 31.29, 1.63; 0.868: 31.26,
+1.76; 0.851: 30.97, 1.51; 0.834: 30.84, 1.60; 0.817: 30.68, 1.55; 0.801: 30.52, inside.
+So by the time it is inside every limit it reads 30.52, BELOW the bar's best (30.63) and
+far below the neural shape under the bar's trajectory (31.30). The joint run's trajectory
+exploited a corner that neither its 5 mm optimization mesh nor its 2.5 mm validation
+meshes resolve. A uniform shrink is the crudest repair, so 30.52 is not what that shape
+could do with a trajectory re-optimized under 1.8 mm validation; that was not attempted
+(about a day of compute) and the user then abandoned the neural route.
+
+**What this says about the method (carry to the README).** Validation at 2.5 mm is not
+enough to certify a joint design against the pointwise stretch limit near the mount edge:
+one of three joint designs passed it and failed at 1.8 mm, and a second sits on the limit.
+The pointwise stretch of the designable part is not mesh-converged at that corner (step 2b
+saw the mild form on the bar). Any design reported from here on is checked at 1.8 mm, and
+`designs.fine_repair` (`--mode joint_fine`) repairs a joint design's trajectory there.
+
+**Best validated design so far:** FFD joint, 31.46 +- 0.005 (2.5 mm) / 31.53 +- 0.08
+(1.8 mm), +0.86 / +0.90 over the bar under its best trajectory and +3.03 / +3.10 over the
+bar under Thrust 1's trajectory.
+
+Check: the table exists at both sizes with means and sds; the three claims are stated.
+Tests: `tests/test_geometry_design_designs.py` 6 passed after adding `fine_repair` (the
+full suite was read at 5b; nothing else changed).
