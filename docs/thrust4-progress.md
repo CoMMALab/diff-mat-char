@@ -24,8 +24,8 @@ periodic remeshing**.
 | 2c | Resolution of the connectivity and feature-size checks, stated and tested | **done** (`f7a602c`) |
 | 3 | Parametric backend: spline cross-sections a(z), b(z), cx(z), cy(z), psi(z) | **done** (`8e4dcf0`) |
 | 4 | Free-form-deformation backend | **done** (`a88a395`) |
-| 5a | Co-design for any backend, steered by the safety limits (peel, shear, nonlocal stretch) in both phases; run script | next |
-| 5b | The runs: three backends, shape under the bar's best trajectory and joint, equal volume | |
+| 5a | Co-design for any backend, steered by the safety limits (peel, shear, nonlocal stretch) in both phases; run script | **done** (`93ffdfb`) |
+| 5b | The runs: three backends, shape under the bar's best trajectory and joint, equal volume | in progress (the bar's trajectory is running) |
 | 5c | The table at 2.5 and 1.8 mm; which of Thrust 2's claims survive | |
 | 6 | Density in the solver: per-element factor on energy and mass, with derivatives | |
 | 7 | The density design problem; what low density does to the solver | |
@@ -181,6 +181,25 @@ Submodule `external/diff-vbd`: branch `experiment-design`.
 - Within their ranges neither map backend can reach the 4 mm feature limit by squeezing
   alone (FFD: 8 mm at the 6 mm displacement bound); the ranges, not the feature limit, are
   what bound them. Say so when comparing with the neural field.
+
+- From step 5a: **how to make a design.** `python -m diff_mat_char.geometry_design.designs
+  --bar-trajectory | --backend {sections,ffd,neural} --mode {shape,joint} | --compare |
+  --table`. Files: `assets/designs/t4_bar_trajectory.json`, `t4_<backend>_<mode>.npz/.json`,
+  `t4_comparison.json`. `designs.OPTIONS` is the one set of controls (quadratic 5 mm, equal
+  volume, 3 validation meshes at 2.5 mm every 3 accepted steps). Joint runs start from the
+  bar under its best trajectory with a geometry phase and end with a repaired trajectory.
+  A joint run checkpoints to `t4_<backend>_joint_partial.npz` after every phase.
+- **Run GPU jobs one at a time.** The suite beside a design run took 108 minutes instead of
+  55 and a Thrust 1 Monte Carlo test timed out (it passes alone in 7 minutes).
+- **Linear tets cannot carry the traction limits**: on 5 mm linear tets the bar under Thrust
+  1's trajectory reads peel 0.96 and shear 0.86 MPa, against 0.49 and 0.36 on quadratic
+  tets; nonlocal stretch agrees (1.318 against 1.326). Any optimizer or assessment run with
+  `quadratic=False` now finds the bar itself outside the limits. Tests that run them use
+  quadratic tets; `demo.py` and the Thrust 2 designs (linear) will show violations until
+  step 11 redoes them.
+- The trajectory phase aims at 90% of the three safety limits (`Options.safety_target`), the
+  shape phase charges them beyond 90% in its merit without a gradient. If a shape run
+  stalls against one of them, that is why; a differentiable cost would be the next step.
 
 ## Step 0: Thrust 3's step 4 closed out (done)
 
@@ -503,3 +522,46 @@ this step's code:
   passed. Step 5a fixes this (the trajectory phase gets the three measures as constraints,
   the shape phase as costs or as a refusal at validation) before any design is produced.
   Until then that test can fail.
+
+## Step 5a: co-design for any backend, steered by the safety limits (done)
+
+Code: `codesign.py` (`ShapeDesign`, `trajectory_for`, `codesign_shape`, `compare_shapes`,
+`save_shape`, `load_shape`; `ShapeDesignProblem` with twelve constraints; the neural-field
+functions are wrappers), `optimize_geometry.py` (`Options.safety_target`, `safety_weight`;
+every trial's row has `safety`, `safety_use`, `safety_cost`; violations judged with them),
+`safety.py` (`limit_usage`, one compiled reaction-force function), new `designs.py` (the
+run script: `repair`, `bar_trajectory`, `shape_design`, `joint_design`, `compare`, `table`).
+Tests: `tests/test_geometry_design_designs.py` (6), `test_geometry_design_codesign.py` (+2,
+and its fixtures moved to quadratic tets), two optimizer tests moved to quadratic tets.
+
+**What changed in behaviour.**
+- Trajectory phase: usage has twelve entries; nonlocal stretch, peel and shear are measured
+  against 90% of their limits, from the same rollout as the pointwise stretch.
+- Shape phase: each trial is assessed on the three measures on the optimization mesh, a
+  trial outside a hard limit is not kept, and the merit is charged beyond 90% of a limit.
+  No gradient carries them.
+- A trajectory found on the 5 mm mesh is then shrunk 2% at a time until the design is inside
+  every hard limit on three fresh 2.5 mm meshes (`designs.repair`).
+
+**Why tests moved to quadratic tets.** With the safety limits active, three tests on linear
+5 mm meshes failed: the optimizer returned no shape, because the bar itself was outside the
+traction limits there. Measured, bar under Thrust 1's trajectory, 5 mm:
+
+| amplitude | element | nonlocal stretch | peel MPa | shear MPa |
+|---|---|---|---|---|
+| half | linear | 1.149 | 0.448 | 0.327 |
+| half | quadratic | 1.151 | 0.252 | 0.111 |
+| full | linear | 1.318 | 0.963 | 0.864 |
+| full | quadratic | 1.326 | 0.494 | 0.356 |
+
+Linear tets read the interface tractions about twice too high (the same stiffness defect
+that ruled them out for log det). The tests' assertions are unchanged; only their element.
+The co-design round test also moved to a 7 mm mesh with a 30-minute allowance (a round on
+quadratic 5 mm tets takes about 20 minutes; the test took 22 on 7 mm on a busy GPU).
+
+**Check.** The gap found in step 4 is closed: the co-design round test, whose final design
+had broken the peel limit, passes, as do tests that a trajectory which only peels too hard
+is infeasible and that a trajectory is repaired on validation meshes. Suite: 300 passed, 1
+failed, 5 skipped, the 9 known errors (108 min, run beside a design job). The failure was
+`test_experiment_design_information.py::test_monte_carlo_recovery_matches_the_cramer_rao_
+bound` hitting its 10-minute timeout under that load; alone it passes in 7 minutes.
