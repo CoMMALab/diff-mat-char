@@ -88,31 +88,52 @@ def load_bar_trajectory() -> np.ndarray:
 
 
 def shape_design(name: str, options: geometry.Options = OPTIONS, *, evaluations: int = 40, log=print):
-    """The shape of backend ``name`` under the bar's best trajectory. ``(ShapeDesign, record)``."""
+    """The shape of backend ``name`` under the bar's best trajectory. ``(ShapeDesign, record)``.
+
+    Every retained design is saved beside the final file (``..._partial.npz``), and a run that
+    finds such a file starts from it: a run that was cut off is continued, not repeated.
+    """
     backend = BACKENDS[name](sdf.SDFConfig())
     control = load_bar_trajectory()
+    partial = design_path(name, "shape").with_name(f"t4_{name}_shape_partial.npz")
+    start, earlier = backend.bar(), []
+    if partial.exists():
+        start = codesign.load_shape(partial, backend.frame).design
+        earlier = json.loads(partial.with_suffix(".json").read_text()).get("history", [])
+        log(f"continuing from {partial.name} ({len(earlier)} earlier evaluations)")
     started = time.perf_counter()
     phase = dataclasses.replace(options, evaluations=evaluations, updates=evaluations)
-    result = geometry.optimize_shape(backend, backend.bar(), control, phase, log=log)
-    record = {"mode": "shape", "variables": backend.size, "history": result.history, "best": result.best,
-              "validation": result.validation.record(), "seconds": time.perf_counter() - started}
+
+    def checkpoint(design, row, history):
+        codesign.save_shape(partial, codesign.ShapeDesign(backend, design, control), {"history": earlier + history})
+
+    result = geometry.optimize_shape(backend, start, control, phase, log=log, checkpoint=checkpoint)
+    record = {"mode": "shape", "variables": backend.size, "history": earlier + result.history, "best": result.best,
+              "continued": bool(earlier), "validation": result.validation.record(),
+              "seconds": time.perf_counter() - started}
     return codesign.ShapeDesign(backend, result.design, control), record
 
 
-def joint_design(name: str, options: geometry.Options = OPTIONS, *, rounds: int = 2, trajectory_evaluations: int = 100,
+def joint_design(name: str, options: geometry.Options = OPTIONS, *, rounds: int = 1, trajectory_evaluations: int = 100,
                  geometry_evaluations: int = 30, log=print, checkpoint=None):
-    """The shape and trajectory of backend ``name`` designed together, from the bar under its
-    best trajectory; the last trajectory is repaired on validation meshes."""
+    """The shape and trajectory of backend ``name`` designed together.
+
+    Starts from that backend's shape design under the bar's best trajectory if it has been
+    saved (that run *is* the joint design's first geometry phase), else from the bar; then
+    alternates trajectory and geometry phases, ``rounds`` times, ending with a trajectory
+    phase, which is repaired on validation meshes.
+    """
     backend = BACKENDS[name](sdf.SDFConfig())
     start = codesign.ShapeDesign(backend, backend.bar(), load_bar_trajectory())
+    if design_path(name, "shape").exists():
+        start = codesign.load_shape(design_path(name, "shape"), backend.frame)
+        start = codesign.ShapeDesign(backend, start.design, start.control)
     started = time.perf_counter()
-    # The bar's trajectory is already the best for the bar: begin with a geometry phase.
     shape, phases = codesign.codesign_shape(start, options, rounds=rounds, trajectory_evaluations=trajectory_evaluations,
-                                            geometry_evaluations=geometry_evaluations, geometry_first=True, log=log,
-                                            checkpoint=checkpoint)
+                                            geometry_evaluations=geometry_evaluations, log=log, checkpoint=checkpoint)
     control, found, shrinks = repair(backend, shape.design, shape.control, options, log=log)
-    record = {"mode": "joint", "variables": backend.size, "phases": phases, "shrinks": shrinks,
-              "validation": found.record(), "seconds": time.perf_counter() - started}
+    record = {"mode": "joint", "variables": backend.size, "started_from_shape_design": design_path(name, "shape").exists(),
+              "phases": phases, "shrinks": shrinks, "validation": found.record(), "seconds": time.perf_counter() - started}
     return codesign.ShapeDesign(backend, shape.design, control), record
 
 
@@ -162,7 +183,7 @@ def main() -> None:
     parser.add_argument("--backend", choices=sorted(BACKENDS))
     parser.add_argument("--mode", choices=("shape", "joint"), default="shape")
     parser.add_argument("--evaluations", type=int, default=40, help="shape evaluations (shape mode)")
-    parser.add_argument("--rounds", type=int, default=2)
+    parser.add_argument("--rounds", type=int, default=1)
     parser.add_argument("--trajectory-evaluations", type=int, default=100)
     parser.add_argument("--geometry-evaluations", type=int, default=30)
     parser.add_argument("--compare", action="store_true", help="assess every saved design on fresh meshes")

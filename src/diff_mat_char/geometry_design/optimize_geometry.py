@@ -95,12 +95,16 @@ class Options:
     stretch_target: float = 1.45
     stretch_weight: float = 2.0e3
     #: The mesh-convergent measures of ``safety`` (nonlocal stretch, peel, shear), as a fraction
-    #: of their limits: beyond it a trial's merit is charged, so a step that pushes one of
-    #: them further over is refused. No gradient carries them (the step is not aimed away from
-    #: them, only stopped). 0.9: peel rises about 3.6% per mesh refinement and the optimization
-    #: mesh is two refinements coarser than the finest assessment.
+    #: of their limits. The trajectory phase keeps them under this target. The shape phase
+    #: charges a trial's merit for exceeding the larger of this target and the level *its own
+    #: mesh started at*: on a 5 mm optimization mesh one trajectory reads anywhere from 0.81 to
+    #: 0.94 of a limit depending on the mesh, so a fixed level would stop the optimizer on some
+    #: meshes for no reason of the shape's (it did: a run stood still at the bar, every trial
+    #: gaining log det and refused). No gradient carries the charge, so it is kept gentle; the
+    #: hard limits are judged on the validation meshes. 0.9: peel rises about 3.6% per mesh
+    #: refinement and the optimization mesh is two refinements coarser than the finest.
     safety_target: float = 0.9
-    safety_weight: float = 2.0e3
+    safety_weight: float = 2.0e2
     volume_margin: float = 0.02  # of the bar's volume, inside each end of the band
     volume_weight: float = 1.0e4
     feature_margin: float = 1.0  # mm above the minimum feature size
@@ -358,7 +362,7 @@ def optimize_shape(backend, design, control, options: Options = Options(), *,
     design = np.asarray(design, dtype=np.float64)
     size = options.edge_length
     history: list[dict] = []
-    state = {"meshes": 0}
+    state = {"meshes": 0, "safety_start": {}}
 
     def remesh(at):
         realization = backend.realize(at, edge_length=size, quadratic=options.quadratic, dt=options.dt)
@@ -389,8 +393,12 @@ def optimize_shape(backend, design, control, options: Options = Options(), *,
         # charged to the merit beyond their target (without a gradient: see ``Options``).
         safe = safety.SafetyMeasures(moved).over(gradient.positions)
         safety_use = safety.limit_usage(safe, options.hard_limits)
-        safety_cost = options.safety_weight * float(np.sum(np.maximum(safety_use - options.safety_target, 0.0) ** 2))
-        violations = _violations(geometry, usage, stretch, options, safe)
+        # Charged beyond the target or beyond where this mesh started, whichever is higher.
+        level = np.maximum(options.safety_target, state["safety_start"].setdefault(state["meshes"], safety_use))
+        safety_cost = options.safety_weight * float(np.sum(np.maximum(safety_use - level, 0.0) ** 2))
+        # With validation meshes, they are where these limits are judged: this coarser mesh's
+        # reading of them only steers. Without, this mesh is all there is.
+        violations = _violations(geometry, usage, stretch, options, safe if validator is None else None)
         merit = float(gradient.objective - float(penalty_value)) - safety_cost
         row = {
             "evaluation": len(history), "mesh": state["meshes"], "vertices": int(nodes.shape[0]), "note": note,
