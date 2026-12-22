@@ -25,13 +25,15 @@ periodic remeshing**.
 | 3 | Parametric backend: spline cross-sections a(z), b(z), cx(z), cy(z), psi(z) | **done** (`8e4dcf0`) |
 | 4 | Free-form-deformation backend | **done** (`a88a395`) |
 | 5a | Co-design for any backend, steered by the safety limits (peel, shear, nonlocal stretch) in both phases; run script | **done** (`93ffdfb`) |
-| 5b | The runs: three backends, shape under the bar's best trajectory and joint, equal volume | in progress (the bar's trajectory is running) |
+| 5b | The runs: three backends, shape under the bar's best trajectory and joint, equal volume | **done** (`dae4bae`) |
 | 5c | The table at 2.5 and 1.8 mm; which of Thrust 2's claims survive | |
+| 5d | Animations of the final shape designs (user request, 2026-12-21: "Animate when finalized") | |
 | 6 | Density in the solver: per-element factor on energy and mass, with derivatives | |
 | 7 | The density design problem; what low density does to the solver | |
 | 8 | Topology optimization (fixed trajectory, then joint) | |
 | 9 | Reconstruct the solid and judge it | |
 | 10 | The ablation table | |
+| 10b | Animation of the topology solid, with the others re-rendered if they changed (same request) | |
 | 11 | Demo, README and the record | |
 
 Outer repo: branch `thrust4-representations`, cut from `thrust3-objective` after step 0.
@@ -181,6 +183,61 @@ Submodule `external/diff-vbd`: branch `experiment-design`.
 - Within their ranges neither map backend can reach the 4 mm feature limit by squeezing
   alone (FFD: 8 mm at the 6 mm displacement bound); the ranges, not the feature limit, are
   what bound them. Say so when comparing with the neural field.
+
+- **Animations (user request, 2026-12-21).** Once designs are final, animate each with the
+  existing Blender machinery: extend `geometry_design/animate.py` (it knows only the Thrust 2
+  neural designs) to take any backend's saved `t4_*` design, simulate on quadratic tets, and
+  render the bar under its best trajectory beside each backend's shape and joint design.
+  Step 5d does the shape backends after 5c; step 10b adds the reconstructed topology solid.
+  "Final" is read as: the designs the tables report, not intermediate ones.
+- **A second machine, linbox03 (user offered it 2026-12-22; linbox02 refused the password).**
+  Same OS, driver and GPU as linbox01, no shared home, no nvcc. The repo with its `.venv`
+  and built megakernel, `uv`, fTetWild (`~/.local/bin`) and its `libtbb` (`~/.local/lib`)
+  were copied there by rsync; runs there need
+  `LD_LIBRARY_PATH=$HOME/.local/lib PATH=$HOME/.local/bin:$PATH` and `.venv/bin/python`.
+  The megakernel's libraries are NOT in the repo: they are in
+  `~/.cache/diff_vbd/newton_mk/<hash>` and were copied too. Without them the trajectory
+  phase does not say so: it reads every rollout as infeasible (log det -inf) and stops with
+  "no simulated trajectory was inside the limits" (seen once; a missing library should
+  raise instead, not fixed yet).
+  Access is by password over `SSH_ASKPASS` (helpers `r3.sh`, `rsh3.sh` in the scratch folder).
+  Logs are in `~/t4logs` there. A megakernel change must be rebuilt here and the libraries
+  copied again. Results (`assets/designs/t4_*`) must be copied back before committing.
+  Running there now: `--backend neural --mode joint` (log `~/t4logs/run_neural_joint.log`).
+  Locally: sections joint, then ffd joint (`runs5b_local.sh`).
+- **5b results so far (validation log det, 3 fresh 2.5 mm meshes; not the table).** Bar, best
+  trajectory 30.603 +- 0.005. Shape only: sections 30.983 +- 0.007, FFD 31.002 +- 0.004,
+  neural 31.308 +- 0.019 (102 min). Joint: sections 31.244 +- 0.008 (215 min; its first
+  trajectory phase had to pull back, 30.87, and the last one gained it back), neural
+  32.020 +- 0.123 (194 min, on linbox03; note the large sd). FFD joint is running locally
+  (started 04:09 on 2026-12-22). The comparison of step 5c was started early on linbox03
+  for the seven designs that exist (`~/t4logs/compare.log`, it writes
+  `assets/designs/t4_comparison.json` there and resumes); FFD joint must be added to it
+  after its files are copied over.
+- **Seen in the comparison, to be explained in 5c before any claim is made.** FFD joint
+  finished: validation 31.456 +- 0.007 (226 min). At 1.8 mm the NEURAL JOINT design breaks
+  the stretch limit badly on all three meshes (largest principal stretch 2.376, 2.218,
+  2.030 against 1.5; Fy at 104.4% and 100.1% on two) and its log det is not mesh-stable
+  (32.192, 32.126, 32.872), although at 2.5 mm it read 31.90 to 31.99 with stretch 1.42 to
+  1.45 on five meshes. The neural SHAPE design is fine at 1.8 mm (31.28 to 31.31, stretch
+  1.458). The sections joint design is over the limit on one of three 1.8 mm meshes
+  (1.511). First thing in 5c: find where the neural joint design's stretch peaks (a notch
+  or thin feature the 2.5 mm mesh does not resolve is the guess, NOT verified) and whether
+  the 5 mm / 2.5 mm meshes the optimizer and validation used simply cannot see it. Do not
+  report the neural joint design's 2.5 mm number as a result until this is understood.
+- **Step 5b is done; 5c is next and its measurement already exists.** The comparison ran on
+  linbox03 and its record is `assets/designs/t4_comparison.json` (copied here, not yet
+  committed; commit it with 5c). 5c is the explanation and the statement, not more runs,
+  except what the neural joint question needs. The `t4_*_partial.*` files are checkpoints
+  of the runs and are deliberately not committed.
+- **Changed during 5b (committed in `dae4bae`):** the shape phase's safety charge is now relative to
+  the level each optimization mesh starts at (`state["safety_start"]`) and its weight is
+  2e2, and with validation meshes the optimization mesh's safety reading no longer counts
+  as a violation. Reason, measured: the first sections run stood still at the bar, every
+  trial gaining log det (30.67 to 30.76) and refused, because its 5 mm mesh read the bar's
+  own trajectory at 0.94 of a limit against a fixed charge level of 0.90; the ffd run's
+  mesh read 0.81. The hard limits on validation meshes are unchanged. Log of the stalled
+  run: `run_sections_shape_first.log` in the scratch folder.
 
 - From step 5a: **how to make a design.** `python -m diff_mat_char.geometry_design.designs
   --bar-trajectory | --backend {sections,ffd,neural} --mode {shape,joint} | --compare |
@@ -565,3 +622,59 @@ is infeasible and that a trajectory is repaired on validation meshes. Suite: 300
 failed, 5 skipped, the 9 known errors (108 min, run beside a design job). The failure was
 `test_experiment_design_information.py::test_monte_carlo_recovery_matches_the_cramer_rao_
 bound` hitting its 10-minute timeout under that load; alone it passes in 7 minutes.
+
+## Step 5b: the design runs (done)
+
+Commit `dae4bae`. Seven designs, all at equal volume, optimized on a quadratic 5 mm mesh,
+validated on three fresh 2.5 mm meshes, the last step of each a repair on those meshes.
+
+| Design | variables | validation log det (3 meshes) | wall time |
+|---|---|---|---|
+| bar, its best trajectory (251 trajectories) | 0 | 30.603 +- 0.005 | |
+| sections, shape | 40 | 30.983 +- 0.007 | 34 min |
+| ffd, shape | 288 | 31.002 +- 0.004 | 72 min |
+| neural, shape | 2273 | 31.308 +- 0.019 | 102 min |
+| sections, joint | 40 | 31.244 +- 0.008 | 215 min |
+| ffd, joint | 288 | 31.456 +- 0.007 | 226 min |
+| neural, joint | 2273 | 32.020 +- 0.123 | 194 min (linbox03) |
+
+The neural backend has 2273 weights (an earlier status said "7,500-odd" from memory; wrong).
+
+What happened along the way:
+- The first sections shape run stood still at the bar: the fixed 0.9 safety charge was
+  already exceeded on its 5 mm mesh (0.94), so every step was charged. Changed, not tuned
+  to a result: the charge is relative to each optimization mesh's starting level, weight
+  2e2, and with validation meshes the 5 mm mesh's safety reading is not a violation (the
+  hard limits are still decided on validation meshes). That run was discarded and redone.
+- The sections shape run stopped because its two last candidates (30.990, 31.013) read a
+  largest stretch of 1.503 to 1.506 on validation meshes.
+- Joint runs go trajectory, geometry, trajectory, then repair. Sections: the first
+  trajectory phase had to pull back (the shape-only design was 5% over the stretch target
+  on the 5 mm mesh), 30.87, and the last phase made the gain. FFD: 31.31 after the first
+  trajectory phase, 31.33 after the geometry phase, 31.46 at the end, so nearly all of
+  its joint gain is the trajectory. Neural: 31.55, 31.83, 32.02.
+- No repair had to shrink a trajectory (scale 1.000 in all three).
+
+Check (the tests): the whole directory, alone on the GPU: 300 passed, 5 skipped, the 9
+known errors, and 1 failure in `tests/test_gpu.py::TestJITCompilation::
+test_jit_force_consistency` (the legacy FEM engine from the initial commit: two calls of
+the same jitted function differ by 1.39e-15 against a tolerance of 1e-15). Run alone that
+file fails 3 of 6 the same way. It tests nothing this thrust touches and was not changed;
+it is a third known-bad legacy file beside test_fem_engine.py and test_materials.py.
+
+Already measured for 5c (fresh meshes, `assets/designs/t4_comparison.json`), mean +- sd,
+"NO" = outside a limit on at least one mesh:
+
+| Design | 2.5 mm (5 meshes) | 1.8 mm (3 meshes) |
+|---|---|---|
+| bar, Thrust 1 trajectory | 28.433 +- 0.007 | 28.426 +- 0.051 |
+| bar, its best trajectory | 30.599 +- 0.003 | 30.632 +- 0.001 |
+| sections, shape | 30.989 +- 0.012 | 31.004 +- 0.007 |
+| ffd, shape | 30.992 +- 0.007 | 31.006 +- 0.016 |
+| neural, shape | 31.299 +- 0.016 | 31.296 +- 0.014 |
+| sections, joint | 31.252 +- 0.007 | 31.273 +- 0.013 NO (stretch 1.511 on one mesh) |
+| ffd, joint | 31.463 +- 0.005 | 31.531 +- 0.077 |
+| neural, joint | 31.933 +- 0.033 | 32.397 +- 0.413 NO (stretch 2.03 to 2.38, Fy to 104%) |
+
+The neural joint design is not a result yet: see the note under "What the next iteration
+must know".
