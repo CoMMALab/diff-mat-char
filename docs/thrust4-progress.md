@@ -29,7 +29,7 @@ periodic remeshing**.
 | 5c | The table at 2.5 and 1.8 mm; which of Thrust 2's claims survive | **done** |
 | 5c2 | Repair the joint designs that fail at 1.8 mm on 1.8 mm meshes | **closed**: sections needed none; neural abandoned on the user's instruction |
 | 5d | Animations of the final shape designs (user request): bar, spline sections, FFD; not the neural designs | **done** |
-| 6 | Density in the solver: per-element factor on energy and mass, with derivatives | in progress (started early on the user's instruction while 5d renders) |
+| 6 | Density in the solver: per-element factor on energy and mass, with derivatives | **done** (diff-vbd `37c693b`) |
 | 7 | The density design problem; what low density does to the solver | in progress (started early on the user's instruction; study queued on linbox03) |
 | 8 | Topology optimization (fixed trajectory, then joint) | |
 | 9 | Reconstruct the solid and judge it | |
@@ -808,7 +808,7 @@ Rendered 2026-12-22, 101 frames each, about 18 min a video, in `runs/thrust4_ani
 13.8 / 650, 14.3 / 662, 14.0 / 629, 14.3 / 694. Check: all six files written; one frame of
 two of them looked at (the specimen, bending, in frame).
 
-## Step 6: density in the solver (in progress)
+## Step 6: density in the solver (done)
 
 **What diff-vbd already offers (read from `newton_mk/kernel.py`, `tangent.py`,
 `setup/topology.py` and the README, 2026-12-22).**
@@ -863,10 +863,16 @@ linbox03 because linbox01's GPU was rendering).**
   tangent tests' own);
   pull: mu 9.7e-10 / 1.1e-7, lam 1.1e-9 / 2.2e-8, mass 1.8e-8 / 2.1e-7 (limit 5e-6);
   tangents' d_mu, d_lam 5e-12 to 2.5e-10 (limit 1e-7).
-- STILL TO DO for the check: diff-vbd's whole suite and `tools/newton_mk_gpu_check.sh` on
-  linbox01 (needs nvcc; wait for the render to finish, never beside another GPU job), then
-  commit and push the submodule, then the pin here. The rollout-level plumbing in
-  diff-mat-char (log det gradient with respect to element factors) belongs to step 7/8.
+- The check, run 2026-12-22: diff-vbd's whole suite (on linbox03, GPU tests included) 469
+  passed, 1 xfailed, and the one known failure (`test_static`'s bit-identity test);
+  `tools/newton_mk_gpu_check.sh` on linbox01: 80 passed, 17 subtests (74 before, plus the
+  six new ones). "Option off": the plain `pull` and scalar materials take their old code.
+  Committed and pushed: diff-vbd `37c693b` on `experiment-design`; the pin is in the outer
+  repo. What step 6 does NOT contain: the chain over a rollout (the gradient of log det
+  with respect to a density field). The per-step pieces it needs are here; the chain is
+  written with step 8.
+- linbox03's copy of the solver sources was synced by rsync (same files as the commit); it
+  has no nvcc, so a change under `newton_mk/cuda` would need the libraries copied again.
 
 ## Step 7: the density design problem (in progress)
 
