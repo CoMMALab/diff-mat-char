@@ -65,7 +65,12 @@ class Options:
     """Settings of one geometry optimization. Lengths in mm."""
 
     edge_length: float = 2.5  # tet size the optimizer works on
-    quadratic: bool = False  # ten-node tets (locking-free at nu = 0.45), on every mesh made here
+    #: Ten-node tets (locking-free at nu = 0.45), on every mesh made here. Linear tets remain
+    #: the default for the older callers, but nothing reported may come from them: besides
+    #: log det, the interface tractions read about twice too high on them (5 mm, the bar under
+    #: Thrust 1's trajectory: peel 0.96 MPa against 0.49, shear 0.86 against 0.36), so the bar
+    #: itself is outside the traction limits there.
+    quadratic: bool = False
     #: Fresh meshes of the current field on which a shape is judged before it is retained;
     #: 0 retains whatever the optimization mesh accepted inside its limits.
     validation_meshes: int = 0
@@ -89,6 +94,13 @@ class Options:
     wrench_weight: float = 2.0e3
     stretch_target: float = 1.45
     stretch_weight: float = 2.0e3
+    #: The mesh-convergent measures of ``safety`` (nonlocal stretch, peel, shear), as a fraction
+    #: of their limits: beyond it a trial's merit is charged, so a step that pushes one of
+    #: them further over is refused. No gradient carries them (the step is not aimed away from
+    #: them, only stopped). 0.9: peel rises about 3.6% per mesh refinement and the optimization
+    #: mesh is two refinements coarser than the finest assessment.
+    safety_target: float = 0.9
+    safety_weight: float = 2.0e3
     volume_margin: float = 0.02  # of the bar's volume, inside each end of the band
     volume_weight: float = 1.0e4
     feature_margin: float = 1.0  # mm above the minimum feature size
@@ -361,8 +373,9 @@ def optimize_shape(backend, design, control, options: Options = Options(), *,
         started = time.perf_counter()
         try:
             nodes = realization.nodes(at)
+            moved = realization.specimen.with_rest_positions(nodes)
             gradient = information_gradient.log_det_shape_gradient(
-                realization.specimen.with_rest_positions(nodes), spline, noise=options.noise,
+                moved, spline, noise=options.noise,
                 wrench_cost=wrench_cost, state_cost=stretch_cost)
         except (RuntimeError, FloatingPointError) as error:
             log(f"    not evaluated ({type(error).__name__}: {str(error)[:100]})")
@@ -372,13 +385,19 @@ def optimize_shape(backend, design, control, options: Options = Options(), *,
         usage = np.concatenate([constraints.wrench_usage(gradient.wrenches, options.rig.wrench),
                                 [speed, acceleration]])
         stretch = constraints.max_principal_stretch(nodes, limited, gradient.positions)
-        violations = _violations(geometry, usage, stretch, options)
-        merit = float(gradient.objective - float(penalty_value))
+        # The measures that hold everywhere, on this mesh: judged like the other limits, and
+        # charged to the merit beyond their target (without a gradient: see ``Options``).
+        safe = safety.SafetyMeasures(moved).over(gradient.positions)
+        safety_use = safety.limit_usage(safe, options.hard_limits)
+        safety_cost = options.safety_weight * float(np.sum(np.maximum(safety_use - options.safety_target, 0.0) ** 2))
+        violations = _violations(geometry, usage, stretch, options, safe)
+        merit = float(gradient.objective - float(penalty_value)) - safety_cost
         row = {
             "evaluation": len(history), "mesh": state["meshes"], "vertices": int(nodes.shape[0]), "note": note,
             "log_det": float(gradient.log_det), "merit": merit,
             "wrench_cost": gradient.wrench_cost, "stretch_cost": gradient.state_cost,
             "field_penalty": float(penalty_value), "usage": float(usage.max()), "stretch": float(stretch),
+            "safety": safe.record(), "safety_use": safety_use.tolist(), "safety_cost": safety_cost,
             "volume": geometry.volume_fraction, "feature": geometry.minimum_feature,
             "envelope_margin": geometry.envelope_margin, "eikonal": geometry.eikonal,
             "travel": realization.travel(nodes), "violations": violations, "accepted": False,
@@ -387,7 +406,7 @@ def optimize_shape(backend, design, control, options: Options = Options(), *,
         history.append(row)
         log(f"  {row['evaluation']:3d} mesh {row['mesh']:2d} {note:9s} log det {row['log_det']:.3f}  merit {merit:.3f} "
             f"(wrench {row['wrench_cost']:.3f} stretch {row['stretch_cost']:.3f} field {row['field_penalty']:.3f})  "
-            f"use {row['usage']:.3f}  stretch {stretch:.3f}  volume {100 * row['volume']:.1f}%  "
+            f"use {row['usage']:.3f}  stretch {stretch:.3f}  safety {safety_use.max():.2f}  volume {100 * row['volume']:.1f}%  "
             f"feature {row['feature']:.1f}  travel {row['travel']:.2f}  {row['seconds']:.0f} s"
             + ("" if not violations else f"  VIOLATES: {'; '.join(violations)}"))
         ascent = realization.pull(at, gradient.rest_gradient) - penalty_gradient

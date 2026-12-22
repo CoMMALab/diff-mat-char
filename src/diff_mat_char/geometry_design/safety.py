@@ -67,6 +67,23 @@ class Safety:
                 "radius": self.radius}
 
 
+@jax.jit
+def _reaction_forces(material, tets, rest, positions):
+    """``dE/dx``: the elastic force on every node (at a held node, what the fixture supplies)."""
+    return jax.grad(lambda x: elastic_potential(material, tets, rest, x))(positions)
+
+
+def limit_usage(found: Safety, limits) -> np.ndarray:
+    """``(nonlocal stretch, peel, shear)`` of ``found`` as fractions of ``limits`` (a
+    ``constraints.Limits``). The stretch is 1 at rest: its excess over 1 is what is measured."""
+    return np.array([(found.stretch - 1.0) / (limits.max_nonlocal_stretch - 1.0),
+                     found.peel / limits.max_peel, found.shear / limits.max_shear])
+
+
+#: The three measures, in ``limit_usage`` order.
+NAMES = ("nonlocal stretch", "peel", "shear")
+
+
 # ---- element quantities ---------------------------------------------------------------------
 
 def _barycentric_gradients(rest_corners: np.ndarray) -> np.ndarray:
@@ -124,8 +141,10 @@ class SafetyMeasures:
         self.weights = mean_gradient_weights(self.rest, self.tets)
         corners = self.rest[self.tets[:, :4]]
         self.volume_average = averaging_operator(corners.mean(axis=1), element_volumes(self.rest, self.tets), radius)
+        # One compiled function for every mesh of a given size: the rest positions are an
+        # argument, so a mesh that only moved (a shape optimizer's trials) does not recompile.
         material, tets, rest = problem.material, jnp.asarray(self.tets), jnp.asarray(self.rest)
-        self._forces = jax.jit(jax.grad(lambda positions: elastic_potential(material, tets, rest, positions)))
+        self._forces = lambda positions: _reaction_forces(material, tets, rest, positions)
         self.faces = [self._face(nodes) for nodes in (specimen.base_vertices, specimen.moving_vertices)]
 
     def _face(self, held: np.ndarray):

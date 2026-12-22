@@ -10,7 +10,9 @@ from diff_mat_char.geometry_design import codesign, constraints, optimize_geomet
 CONFIG = sdf.SDFConfig()
 BAR = sdf.init_params(CONFIG, jax.random.PRNGKey(0))
 needs_ftetwild = pytest.mark.skipif(not tetmesh.FTETWILD.exists(), reason="needs the fTetWild binary")
-COARSE = optimize_geometry.Options(edge_length=5.0)
+# Quadratic tets: on 5 mm linear tets the interface tractions read about twice too high
+# (peel 0.96 MPa against 0.49 under Thrust 1's trajectory), over their limits for the bar itself.
+COARSE = optimize_geometry.Options(edge_length=7.0, quadratic=True)
 
 
 def _thrust_1():
@@ -30,15 +32,28 @@ def test_a_design_is_saved_and_read_back(tmp_path):
         np.testing.assert_array_equal(np.asarray(b), np.asarray(c))
 
 
-def test_the_shape_problem_reports_one_more_constraint_than_thrust_1():
-    assert codesign.CONSTRAINT_NAMES == optimize.CONSTRAINT_NAMES + ("stretch",)
+def test_the_shape_problem_reports_four_more_constraints_than_thrust_1():
+    assert codesign.CONSTRAINT_NAMES == optimize.CONSTRAINT_NAMES + ("stretch", "nonlocal stretch", "peel", "shear")
+
+
+def test_a_shape_of_any_backend_is_saved_and_read_back(tmp_path):
+    from diff_mat_char.geometry_design import ffd, parametric
+
+    rng = np.random.default_rng(0)
+    for backend in (parametric.SectionSpline(), ffd.FreeFormDeformation()):
+        shape = codesign.ShapeDesign(backend, rng.normal(size=backend.size), _thrust_1() * 0.5)
+        codesign.save_shape(tmp_path / "shape.npz", shape, {"phases": []})
+        loaded = codesign.load_shape(tmp_path / "shape.npz")
+        assert type(loaded.backend) is type(backend) and loaded.backend.size == backend.size
+        np.testing.assert_array_equal(loaded.design, shape.design)
+        np.testing.assert_array_equal(loaded.control, shape.control)
 
 
 @pytest.fixture(scope="module")
 def bar_problem():
-    built = tetmesh.build_specimen(CONFIG, BAR, edge_length=5.0, dt=COARSE.dt)
+    built = tetmesh.build_specimen(CONFIG, BAR, edge_length=5.0, dt=COARSE.dt, quadratic=True)
     return built, codesign.ShapeDesignProblem(built.specimen, duration=COARSE.duration, config=CONFIG,
-                                              wrench_target=0.9, stretch_target=1.4)
+                                              wrench_target=0.8, stretch_target=1.4)
 
 
 @needs_ftetwild
@@ -48,13 +63,19 @@ def test_usage_is_measured_against_the_targets_and_includes_the_stretch(bar_prob
     control = _thrust_1()
     evaluation = problem.evaluate(control)
     plain = optimize.DesignProblem(built.specimen, duration=COARSE.duration).evaluate(control)
-    assert evaluation.usage.shape == (9,)
+    assert evaluation.usage.shape == (12,)
     assert evaluation.log_det == pytest.approx(plain.log_det, abs=1e-6)
-    np.testing.assert_allclose(evaluation.usage[:6], plain.usage[:6] / 0.9, rtol=1e-6)
+    np.testing.assert_allclose(evaluation.usage[:6], plain.usage[:6] / 0.8, rtol=1e-6)
     np.testing.assert_allclose(evaluation.usage[6:8], plain.usage[6:8], rtol=1e-12)  # motion: no margin
     stretch = constraints.trajectory_stretch(built.specimen, problem.spline(control), config=CONFIG)
     assert evaluation.usage[8] == pytest.approx((stretch - 1.0) / 0.4, rel=1e-6)
-    # Thrust 1's trajectory uses 95% or more of the wrench limit on a 5 mm mesh: over a 90% target.
+    # The three measures that hold everywhere, against 90% of their limits.
+    from diff_mat_char.geometry_design import safety
+
+    safe = safety.trajectory_safety(built.specimen, problem.spline(control))
+    np.testing.assert_allclose(evaluation.usage[9:], safety.limit_usage(safe, constraints.LIMITS) / 0.9, rtol=1e-6)
+    assert np.all(evaluation.usage[9:] > 0.3)
+    # Thrust 1's trajectory uses about 88% of the wrench limit on a quadratic 5 mm mesh: over an 80% target.
     assert plain.feasible and not evaluation.feasible
 
 
@@ -76,8 +97,27 @@ def test_a_trajectory_that_only_overstretches_is_infeasible(bar_problem):
 
 @needs_ftetwild
 @pytest.mark.cuda
+def test_a_trajectory_that_only_peels_too_hard_is_infeasible(bar_problem):
+    """The same half trajectory, with the peel limit set under what it produces: the peel entry
+    alone makes it infeasible. (This is what the trajectory phase did not see before.)"""
+    import dataclasses
+
+    built, _ = bar_problem
+    control = 0.5 * _thrust_1()
+    relaxed = codesign.ShapeDesignProblem(built.specimen, duration=COARSE.duration, config=CONFIG).evaluate(control)
+    assert relaxed.feasible
+    peel = relaxed.usage[10] * 0.9 * constraints.LIMITS.max_peel
+    hard = dataclasses.replace(constraints.LIMITS, max_peel=0.5 * peel)
+    tight = codesign.ShapeDesignProblem(built.specimen, duration=COARSE.duration, config=CONFIG, hard=hard).evaluate(control)
+    assert not tight.feasible and int(np.argmax(tight.usage)) == 10 and tight.usage[10] == pytest.approx(2.0 / 0.9, rel=1e-6)
+
+
+@needs_ftetwild
+@pytest.mark.cuda
+@pytest.mark.timeout(1800)
 def test_one_short_round_of_codesign_improves_on_its_start_inside_every_limit():
-    """Trajectory, geometry, trajectory, each with a handful of evaluations on the 5 mm mesh,
+    """Trajectory, geometry, trajectory, each with a handful of evaluations on a 7 mm mesh of
+    quadratic tets (coarse, to keep fifty-odd rollouts with tangents affordable),
     from the bar under half of Thrust 1's trajectory (which leaves plenty of room to improve).
 
     Each phase is judged on its own mesh, where the comparison has no mesh noise: no phase ends

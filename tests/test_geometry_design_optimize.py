@@ -67,10 +67,10 @@ def test_a_result_is_saved_and_read_back(tmp_path):
 @needs_ftetwild
 @pytest.mark.cuda
 def test_a_short_run_only_keeps_steps_that_raise_the_merit_and_ends_inside_every_limit(tmp_path):
-    """Six evaluations on the 5 mm mesh. Whatever is accepted on a mesh has a higher merit than
+    """Six evaluations on the quadratic 5 mm mesh. Whatever is accepted on a mesh has a higher merit than
     what it replaced there; the returned shape passed every hard check; a checkpoint was written
     at it; and the run did change the shape."""
-    options = optimize_geometry.Options(edge_length=5.0, updates=3, evaluations=6)
+    options = optimize_geometry.Options(edge_length=5.0, quadratic=True, updates=3, evaluations=6)
     saved = []
     result = optimize_geometry.optimize_geometry(
         CONFIG, BAR, _control(), options, log=lambda *_: None,
@@ -123,8 +123,8 @@ def test_a_step_that_helps_only_the_optimization_mesh_is_not_retained():
     """The optimization mesh accepts steps (its merit rises), but the validation meshes say every
     later shape is worse than the start: the start is what is returned, and the run stops after
     ``validation_patience`` validations that kept nothing."""
-    options = optimize_geometry.Options(edge_length=5.0, updates=6, evaluations=10, validation_every=1,
-                                        validation_patience=2)
+    options = optimize_geometry.Options(edge_length=5.0, quadratic=True, updates=6, evaluations=10,
+                                        validation_every=1, validation_patience=2)
     seen = []
 
     def validator(params):
