@@ -56,6 +56,36 @@ class Specimen:
     #: Quadratic (10-node) tets only: the two corners each mid-edge node sits between, ``(M, 2)``,
     #: for nodes ``corner_count`` onwards. ``None`` on a linear mesh.
     edge_corners: np.ndarray | None = None
+    #: A density design only: one factor per tet on the stiffness (both Lame parameters, so
+    #: Poisson's ratio is kept) and on the mass. The problem's material then holds ``mu`` and
+    #: ``lam`` per tet, the nominal value times the factor, and ``nominal`` the two nominal values.
+    factors: np.ndarray | None = None
+    nominal: tuple[float, float] | None = None
+
+    @property
+    def material_parameters(self) -> tuple[float, float]:
+        """The two Lame parameters the experiment identifies: the nominal ones under factors."""
+        if self.nominal is not None:
+            return self.nominal
+        return float(self.problem.material.mu), float(self.problem.material.lam)
+
+    def with_factors(self, factors) -> "Specimen":
+        """The same specimen with every tet's stiffness and mass scaled by its factor."""
+        import dataclasses
+
+        from diff_vbd.setup.topology import build_lumped_masses
+
+        problem = self.problem
+        mu, lam = self.material_parameters
+        dtype = problem.mesh.rest_positions.dtype
+        factors = jnp.asarray(factors, dtype)
+        if factors.shape != (problem.mesh.tets.shape[0],):
+            raise ValueError(f"one factor per tet: expected {(problem.mesh.tets.shape[0],)}, got {factors.shape}")
+        material = dataclasses.replace(problem.material, mu=mu * factors, lam=lam * factors)
+        mass = build_lumped_masses(problem.mesh.rest_positions, problem.mesh.tets, factors) * problem.material.density
+        scaled = dataclasses.replace(problem, material=material,
+                                     topology=dataclasses.replace(problem.topology, mass=mass))
+        return dataclasses.replace(self, problem=scaled, factors=np.asarray(factors), nominal=(mu, lam))
 
     @property
     def rest_positions(self) -> np.ndarray:
@@ -81,6 +111,11 @@ class Specimen:
         import dataclasses
 
         dtype = self.problem.material.mu.dtype
+        if self.factors is not None:  # per tet: the factors stay, the nominal values change
+            factors = jnp.asarray(self.factors, dtype)
+            material = dataclasses.replace(self.problem.material, mu=mu * factors, lam=lam * factors)
+            return dataclasses.replace(self, problem=dataclasses.replace(self.problem, material=material),
+                                       nominal=(float(mu), float(lam)))
         material = dataclasses.replace(
             self.problem.material, mu=jnp.asarray(mu, dtype), lam=jnp.asarray(lam, dtype))
         return dataclasses.replace(self, problem=dataclasses.replace(self.problem, material=material))
@@ -90,6 +125,8 @@ class Specimen:
         undeformed nodes at ``points``: reassembled, so masses and everything derived follow."""
         problem = self.problem
         material = problem.material
+        if self.factors is not None:
+            raise NotImplementedError("a specimen with per-tet factors is not reshaped: its mesh is fixed")
         corners = self.corner_count
         points = np.asarray(points)
         if points.shape[0] not in (corners, self.rest_positions.shape[0]):

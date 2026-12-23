@@ -30,10 +30,10 @@ periodic remeshing**.
 | 5c2 | Repair the joint designs that fail at 1.8 mm on 1.8 mm meshes | **closed**: sections needed none; neural abandoned on the user's instruction |
 | 5d | Animations of the final shape designs (user request): bar, spline sections, FFD; not the neural designs | **done** |
 | 6 | Density in the solver: per-element factor on energy and mass, with derivatives | **done** (diff-vbd `37c693b`) |
-| 7 | The density design problem; what low density does to the solver | in progress (started early on the user's instruction; study queued on linbox03) |
-| 8 | Topology optimization (fixed trajectory, then joint) | |
-| 9 | Reconstruct the solid and judge it | |
-| 10 | The ablation table | |
+| 7 | The density design problem; what low density does to the solver | **done** |
+| 8 | Topology optimization (fixed trajectory, then joint) | in progress (8a, fixed trajectory, running on linbox03; started early on the user's instruction) |
+| 9 | Reconstruct the solid and judge it | code written and tested on test fields (user asked for it early); waits for step 8's field |
+| 10 | The ablation table | code written (`designs --ablation`); waits for step 9's rows |
 | 10b | Animation of the topology solid, with the others re-rendered if they changed (same request) | |
 | 11 | Demo, README and the record | |
 
@@ -874,7 +874,7 @@ linbox03 because linbox01's GPU was rendering).**
 - linbox03's copy of the solver sources was synced by rsync (same files as the commit); it
   has no nvcc, so a change under `newton_mk/cuda` would need the libraries copied again.
 
-## Step 7: the density design problem (in progress)
+## Step 7: the density design problem (done)
 
 Uncommitted, written while step 6's suite ran (the user asked for it).
 - `experiment_design/specimen.py`: `Specimen.factors`, `nominal`, `material_parameters`,
@@ -895,11 +895,188 @@ Uncommitted, written while step 6's suite ran (the user asked for it).
   filter radius 1.5 grid spacings by default; p = 3; eta = 0.5.
 - Grid sizes: 10 mm 3 x 3 x 8 cells; 5 mm 833 corner nodes, 3,456 tets (2,592 designable);
   2.5 mm 5,577 corner nodes, 27,648 tets (20,736 designable).
-- Running: `density --study` on linbox03 (`~/t4logs/density_study.log`, record
-  `~/t4logs/thrust4_density.json`; copy it to `docs/figures/thrust4_density.json`): at 10,
-  5, 2.5 mm, the bar meshed alone on the same elements, then the bar in void and a
-  perforated bar in void at a_min 1e-1, 1e-2, 1e-3, 1e-4, 1e-6, each with log det under
-  the bar's best trajectory, Newton passes, CG iterations, failures, and min det F / max
-  stretch of the solid and the empty elements.
-- Not yet written: tests for `density.py` and for `Specimen.with_factors`; the tangent
-  against finite differences on a specimen with factors.
+
+**The measurement** (`docs/figures/thrust4_density.json`; the bar's best trajectory; log det
+of the DENSITY MODEL, never a design's performance; one deterministic mesh per size, so no
+mesh noise to quote). Columns: log det; Newton passes mean (max); CG iterations per step
+mean (max); smallest det F in the solid / in the empty elements.
+
+| pattern | h | a_min | log det | Newton | CG | det F solid / empty |
+|---|---|---|---|---|---|---|
+| bar, its own elements only (no void) | 5 | - | 30.784 | 4.1 (6) | 867 (1390) | 0.616 |
+| bar in void | 5 | 1e-1 | 31.626 | 3.9 (8) | 807 (1969) | 0.535 / 0.466 |
+| | 5 | 1e-2 | 30.878 | 4.0 (8) | 837 (2144) | 0.607 / 0.462 |
+| | 5 | 1e-3 | 30.793 | 4.0 (5) | 836 (1108) | 0.615 / 0.461 |
+| | 5 | 1e-4 | 30.785 | 4.0 (5) | 851 (1255) | 0.616 / 0.461 |
+| | 5 | 1e-6 | 30.784 | 4.1 (12) | 870 (3230) | 0.616 / 0.461 |
+| perforated bar in void | 5 | 1e-1 | 30.903 | 3.8 (5) | 809 (1140) | 0.570 / 0.478 |
+| | 5 | 1e-2 | 29.750 | 4.0 (7) | 905 (1668) | 0.661 / 0.501 |
+| | 5 | 1e-3 | 29.658 | 4.1 (8) | 950 (2166) | 0.674 / 0.502 |
+| | 5 | 1e-4 | 29.642 | 4.1 (7) | 947 (1895) | 0.675 / 0.466 |
+| | 5 | 1e-6 | 29.640 | 4.1 (8) | 944 (2197) | 0.675 / 0.462 |
+| bar, its own elements only | 2.5 | - | 30.683 | 5.7 (6) | 1629 (1800) | 0.495 |
+| bar in void | 2.5 | 1e-1 | 31.497 | 5.5 (6) | 1571 (1792) | 0.315 / 0.409 |
+| | 2.5 | 1e-2 | 30.773 | 5.5 (6) | 1586 (1800) | 0.476 / 0.363 |
+| | 2.5 | 1e-3 | 30.692 | 5.5 (6) | 1594 (1800) | 0.493 / 0.356 |
+| | 2.5 | 1e-4 | 30.684 | 5.6 (6) | 1602 (1800) | 0.495 / 0.355 |
+| | 2.5 | 1e-6 | FAILED | | | step at t = 0.46 s not converged in 100 Newton passes |
+| perforated bar in void | 2.5 | 1e-1 | 30.900 | 5.6 (6) | 1589 (1793) | 0.370 / 0.414 |
+| | 2.5 | 1e-2 | 29.878 | 5.8 (7) | 1684 (2100) | 0.549 / 0.343 |
+| | 2.5 | 1e-3 | 29.679 | 6.0 (7) | 1733 (2100) | 0.569 / 0.126 |
+| | 2.5 | 1e-4 | 29.646 | 6.0 (7) | 1746 (2100) | 0.572 / 0.094 |
+| | 2.5 | 1e-6 | 29.642 | 6.0 (7) | 1738 (2100) | 0.572 / 0.090 |
+
+What it says:
+- **Distance of the bar as a density field from the same elements meshed alone**, by a_min
+  1e-1 / 1e-2 / 1e-3 / 1e-4: +0.842 / +0.094 / +0.009 / +0.001 at 5 mm, +0.814 / +0.090 /
+  +0.009 / +0.001 at 2.5 mm. It goes as a_min and does not depend on the grid.
+- **Distance from the conforming bar of step 5** (fTetWild, 2.5 mm, 30.599 +- 0.003): the
+  regular grid itself reads 30.683, +0.084, before any void. So at a_min 1e-3 the density
+  bar is +0.093 from the conforming bar, of which 0.084 is the mesh family and 0.009 the
+  void. A density-model log det is comparable with another density-model log det on the
+  same grid, not with step 5's table: one more reason step 9 judges the solid.
+- **Reliability**: no inverted element anywhere, no stalled step, residual 1e-10 in every
+  run that finished. a_min 1e-6 FAILED once (bar in void, 2.5 mm; it ran at 5 mm and on the
+  perforated bar). **The smallest a_min at which every rollout and tangent ran is 1e-4.**
+  Empty elements in the holes of the perforated bar are squeezed to det F 0.09 to 0.13 at
+  2.5 mm for a_min <= 1e-3 (0.34 at 1e-2): nearly empty material next to loaded material
+  deforms a lot, without inverting on these patterns.
+- **Cost**: Newton passes and CG iterations barely move with a_min (CG +0 to +10%). At
+  2.5 mm the CG count sits at the cap times the pass count (300 a pass; "max 1800" = 6
+  passes at the cap), with and without void: that is the grid, not the density.
+- **Choice for step 8: a_min = 1e-3** (0.009 from the limit on the bar, 0.037 on the
+  perforated bar at 2.5 mm, a decade above the smallest reliable value). Grid sizes are 5
+  and 2.5 mm only: 10 mm and 10/3 mm cannot put planes on both the bar's faces and the
+  envelope's (the code refuses them).
+
+**Also done for this step and step 8 (uncommitted until the suite is read):**
+`information_gradient.log_det_shape_gradient` returns `factor_gradient` for a specimen
+with factors (pull with `material=True`; mu, lam, the tangents' directions and, through
+one vjp of the lumped masses, the mass); `density.design_gradient` and `volume_gradient`
+take it to the design variables. Against central differences of log det along four
+directions of the design, half-grey field: 10 steps 2.0e-7 to 4.1e-7; 100 steps 7.8e-10
+to 4.1e-7. Cost at 5 mm, 100 steps: 35 s forward, 25 s reverse. The tangent with factors
+against finite differences in the nominal moduli: 2.1e-6 (mu), 1.6e-5 (lam).
+`tests/test_geometry_design_density.py` (8 tests) and the information-gradient,
+sensitivities and specimen tests: 27 passed.
+
+## Step 8: topology optimization (in progress)
+
+- `geometry_design/topology.py` (new, uncommitted): merit = density-model log det minus the
+  wrench-limit cost and the stretch cost of the elements more than half full; a step moves
+  each design variable by at most `move` (0.1) along the gradient, a uniform shift found by
+  bisection restores the bar's volume, a step that lowers the merit is refused and `move`
+  halved; continuation beta = 1, 2, 4, 8, 16, 32 with 12 iterations a stage; a_min 1e-3,
+  p = 3, filter radius 7.5 mm (1.5 spacings) on the 5 mm grid (2,592 design variables).
+  Starts from the bar. At beta = 1 the bar's own field is 82% grey; at beta = 32, 0.9%.
+- 8a (running since about 18:25 on 2026-12-22, linbox03, `~/t4logs/topology.log`): under the
+  bar's best trajectory. Writes `assets/designs/t4_topology.npz` + `.json` there (and a
+  `_partial` after each stage); copy them back. About a minute an evaluation.
+- 8b (not written): alternation with the trajectory. Needs a trajectory problem on the
+  density specimen with the stretch read on the full elements only (the safety measures of
+  `safety.py` average over all elements, void included, and would read the void).
+- Safety limits (nonlocal stretch, peel, shear) are NOT in the density merit: they are
+  judged on the reconstructed solid in step 9, where a trajectory repair exists.
+
+## Steps 9 and 10: the code, written ahead (uncommitted; the runs wait for step 8)
+
+- `geometry_design/solid.py` (new): `reconstruct(mesh, rho)`: element densities to node
+  values, trilinear onto a 1 mm grid whose nodes sit half a cell off every cutting plane,
+  smoothed (1 mm), `(threshold - density) / |gradient|` as a first-order distance, the
+  bar's own lateral distance in the mount zones blended in over 5 mm, intersected with the
+  envelope and the two end planes; `marching_tetrahedra` (own code: scikit-image is not
+  installed) gives a watertight surface; the threshold is bisected until the solid has the
+  bar's volume to 0.1%. `SolidBackend` offers `realize` (fTetWild, end faces snapped and
+  held) and `report` (connectivity by labelling the grid, thickness by the existing ray
+  check, envelope, mounts), so `assess_design`, `repair` and `compare_shapes` take a solid
+  like any design.
+- Two things tried first and dropped: a binary mask with a distance transform (the volume
+  then moves a voxel at a time and cannot be matched: the bar came out at 100.6%), and grid
+  nodes on the cutting planes (zero-length edges, 8,876 open edges).
+- Measured on test fields at the 5 mm grid: the bar's own field reconstructs at threshold
+  0.442, volume 99.995%, 0 open edges, but NOT as the bar: its design zone bulges to
+  +-10.58 mm with rounded edges (the nodal averaging and smoothing). The perforated bar:
+  threshold 0.384, 99.94%. Mount surfaces differ from the bar's by 0.03 to 0.04 mm (the
+  1 mm grid chamfers the sharp edges); the report counts a mount as unchanged within the
+  mesher's own envelope (0.09 mm) and says so in the code. fTetWild's mesh of the solid
+  holds 99.8% of the bar's volume.
+- `designs.py`: `topology_solid(mode)` (`--topology-solid shape|joint`): reconstruct the
+  saved field, then the existing `repair` on three fresh 1.8 mm meshes; saves
+  `t4_topology[_joint]_solid.npz`. `saved_designs` then lists "topology, shape/joint" and
+  **a control, "bar, reconstructed (control)"**: the bar's own field through the same
+  reconstruction under the bar's best trajectory. Its distance from the bar is what
+  reconstructing costs, to be read before any topology gain is believed.
+- `designs.ablation()` / `--ablation`: the table from the saved comparison, with variable
+  counts and cost; writes `docs/figures/thrust4_ablation.json`. Already runs on the five
+  rows that exist.
+- `tests/test_geometry_design_solid.py`: 6 passed (sphere closed and wound outward, volume
+  within 1%; reconstructed bar and perforated bar closed, at the bar's volume, mounts and
+  connectivity; a field cut in two reported as two pieces; the mesh held on the bar's
+  faces; the table).
+- To run when step 8's field exists: copy `t4_topology.*` back from linbox03, then
+  `designs --topology-solid shape`, `designs --compare` (adds the new rows at 2.5 and
+  1.8 mm), `designs --ablation`.
+- First look at step 8a (linbox03, still running): at beta = 4 the density-model log det is
+  about 32.8 against 30.77 at that stage's start, with 55% of the field grey. A grey field
+  is exactly what cannot be made; nothing is claimed from it.
+
+**Step 8a, first run (2026-12-22, 27 min, 76 evaluations; kept in the scratch folder as
+`topology_first/`, superseded).** Density-model log det at the start of each stage, beta 1 /
+2 / 4 / 8 / 16 / 32: 28.86 / 29.06 / 30.77 / 31.37 / 31.56 / 30.88; grey fraction 0.82 / 0.80 /
+0.54 / 0.21 / 0.11 / 0.02. End: density-model log det 30.829, grey 2.8%, volume 1.0000,
+merit non-decreasing within every stage. Against the bar as a density field on the same
+grid and a_min (30.793): +0.04. Mid-run it read up to 32.8 with half the field grey: the
+gain lived in the grey and went as the projection sharpened. The merit was still -58.9 at
+the end (stretch cost): the stretch was being read over ALL full elements, mount zones
+included, where the bar itself reads 1.55 on this grid against the 1.45 target. That is
+not where any other backend reads it (`constraints.designable_tets`), so it was changed to
+the designable part and the run repeated (`~/t4logs/topology2.log`). At beta = 1 the start
+is unchanged (merit -1288, stretch 1.540): there the over-stretched elements are grey
+ones inside the design zone, so the early stages are still spent on the stretch cost.
+
+**Step 8a, the run that counts (stretch read on the designable part; 26.6 min, 73
+evaluations, 32 steps taken; `assets/designs/t4_topology.npz` + `.json`, copied back).**
+Density-model log det at the start of each stage, beta 1 / 2 / 4 / 8 / 16 / 32: 28.86 / 29.06
+/ 30.77 / 31.09 / 30.88 / 30.85; grey 0.82 / 0.80 / 0.54 / 0.21 / 0.11 / 0.02. End:
+**density-model log det 31.341** (the bar as a density field on this grid: 30.793, so
++0.55 IN THE DENSITY MODEL), grey fraction 2.0% (98% black-or-white), volume 1.0000,
+wrench use 0.956, stretch of the full designable elements 1.380, merit non-decreasing
+within every stage (the check of step 8, for the fixed-trajectory half).
+What the field looks like: almost the bar. Per 5 mm slab the material area is 0.99 to 1.02
+of the bar's section everywhere; the only elements that moved are between z = 50 and 65,
+where a few leave one side and appear on another (extent 12.5 mm against 10, centroid
+shifted by up to 0.4 mm). A change that small giving +0.55 in the density model is
+suspicious: the 2% of grey elements may be doing it. Step 9 (running on linbox03:
+`~/t4logs/solid_shape.log`, then `compare3.log`) is what decides, with the reconstructed
+bar as the control.
+- The move limit (0.1), 12 iterations a stage and the 7.5 mm filter on a 5 mm grid keep
+  the design near its start. Nothing was tuned after seeing this; a longer or finer run is
+  a different experiment, not attempted.
+
+**Step 9, first attempt (superseded; log kept in the scratch folder as
+`solid_shape_first.log`).** The solid of the 8a field, reconstructed with the first scheme
+(elements averaged onto nodes, then trilinear, smoothed 1 mm), on three fresh 1.8 mm
+meshes: scale 1.000: 30.521 +- 0.020, stretch 1.501 to 1.538; 0.980: 30.385 +- 0.021, 1.504
+to 1.511; 0.960: 30.247 +- 0.017, 1.521 to 1.528. Below the conforming bar (30.63) at every
+scale, and the stretch did not fall as the trajectory shrank. The solid was cut at the
+SAME threshold as the bar's own field (0.442): it was the reconstructed bar with a small
+protrusion, and the reconstructed bar is not the bar. The nodal averaging cut the bar's
+edges back by half an element, the volume-matching threshold then pushed its faces out to
++-10.58 mm, and where that met the exact bar of the mount zones there was a shoulder: a
+stress raiser made by the reconstruction, not by the design.
+**The reconstruction was changed for that reason** (before any solid's number was used):
+element densities sampled on the fine grid as they are (point in element), Gaussian
+smoothing of 0.3 grid spacings (1.5 mm). The bar's own field now comes back with its faces
+0.11 mm out (threshold 0.470; 2.5 mm smoothing: 0.29 mm; 1 mm: 0.06 mm). The topology
+field is still cut at the bar's threshold, with a protrusion to 11.6 mm near z = 50 to 65.
+Step 9 restarted on linbox03 with it (a stale copy of the first run survived a `pkill`
+whose pattern matched nothing and shared the GPU for a few seconds; killed by PID).
+- The local suite (alone-ish: another user's jobs held the GPU at 100% throughout, 1 h
+  49 min): 307 passed, 5 skipped, the 9 known errors, the known legacy `test_gpu.py`
+  failure, and `test_one_short_round_of_codesign...` TIMED OUT at its 30 min limit. Being
+  rerun alone with the density and solid tests (`suite_7b.log`).
+
+- The co-design test that timed out in the loaded suite passes alone: `test_geometry_design_
+  codesign.py`, `..._solid.py`, `..._density.py` together 21 passed in 35 min (the GPU still
+  shared with another user's jobs). So the suite stands at 307 passed + these, the 9 known
+  errors and the known legacy `test_gpu.py` failure. Step 7 committed on that.

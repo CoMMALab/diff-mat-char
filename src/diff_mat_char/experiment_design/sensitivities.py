@@ -47,8 +47,7 @@ class Sensitivities(NamedTuple):
 
 
 def material_parameters(specimen: Specimen) -> np.ndarray:
-    material = specimen.problem.material
-    return np.array([float(material.mu), float(material.lam)])
+    return np.array(specimen.material_parameters)
 
 
 def finite_difference_sensitivities(specimen: Specimen, spline: PoseSpline, *,
@@ -78,7 +77,9 @@ def tangent_sensitivities(specimen: Specimen, spline: PoseSpline, *, solver=None
     same change of frame.
     """
     material = specimen.problem.material
-    one = jnp.ones_like(material.mu)
+    # The derivative with respect to a nominal modulus: one for a uniform material; under
+    # per-tet factors every tet's modulus is the nominal one times its factor.
+    one = jnp.ones_like(material.mu) if specimen.factors is None else jnp.asarray(specimen.factors, material.mu.dtype)
     seeds = ({"d_mu": one}, {"d_lam": one})
     carried = [None, None]  # per parameter: (d position, d velocity) of the previous step
     d_reactions = ([], [])

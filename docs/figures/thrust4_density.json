@@ -1,0 +1,768 @@
+{
+ "trajectory": "the bar's best (assets/designs/t4_bar_trajectory.json)",
+ "rows": [
+  {
+   "label": "bar, its own elements only",
+   "spacing": 5.0,
+   "a_min": null,
+   "nodes": 2673,
+   "elements": 1536,
+   "log_det": 30.78366173224108,
+   "peak_force": 14.577952664917081,
+   "peak_torque": 617.2385699887645,
+   "seconds": 20.953427230007946,
+   "newton_passes_mean": 4.1,
+   "newton_passes_max": 6,
+   "cg_mean": 867.1,
+   "cg_max": 1390,
+   "residual_max": 9.864096348028354e-11,
+   "stalled_steps": 0,
+   "deformation": {
+    "all": {
+     "min_det_F": 0.6162499783142529,
+     "max_stretch": 1.5534192914816987,
+     "inverted": 0,
+     "elements": 1536
+    }
+   }
+  },
+  {
+   "label": "bar in void",
+   "spacing": 5.0,
+   "a_min": 0.1,
+   "nodes": 5577,
+   "elements": 3456,
+   "log_det": 31.62615753109052,
+   "peak_force": 15.73790097929253,
+   "peak_torque": 733.6650701426194,
+   "seconds": 17.88779604807496,
+   "newton_passes_mean": 3.92,
+   "newton_passes_max": 8,
+   "cg_mean": 807.13,
+   "cg_max": 1969,
+   "residual_max": 9.646069716439951e-11,
+   "stalled_steps": 0,
+   "deformation": {
+    "all": {
+     "min_det_F": 0.46608786774295025,
+     "max_stretch": 1.8127843504386116,
+     "inverted": 0,
+     "elements": 3456
+    },
+    "solid": {
+     "min_det_F": 0.5345974312761783,
+     "max_stretch": 1.620709009523695,
+     "inverted": 0,
+     "elements": 1536
+    },
+    "empty": {
+     "min_det_F": 0.46608786774295025,
+     "max_stretch": 1.8127843504386116,
+     "inverted": 0,
+     "elements": 1920
+    }
+   }
+  },
+  {
+   "label": "bar in void",
+   "spacing": 5.0,
+   "a_min": 0.01,
+   "nodes": 5577,
+   "elements": 3456,
+   "log_det": 30.877553880783033,
+   "peak_force": 14.693799048883843,
+   "peak_torque": 629.5042766570356,
+   "seconds": 11.739686908200383,
+   "newton_passes_mean": 4.0,
+   "newton_passes_max": 8,
+   "cg_mean": 837.47,
+   "cg_max": 2144,
+   "residual_max": 9.586565709726343e-11,
+   "stalled_steps": 0,
+   "deformation": {
+    "all": {
+     "min_det_F": 0.4622558620848936,
+     "max_stretch": 1.7598107375196395,
+     "inverted": 0,
+     "elements": 3456
+    },
+    "solid": {
+     "min_det_F": 0.6069661875961789,
+     "max_stretch": 1.5614538118402082,
+     "inverted": 0,
+     "elements": 1536
+    },
+    "empty": {
+     "min_det_F": 0.4622558620848936,
+     "max_stretch": 1.7598107375196395,
+     "inverted": 0,
+     "elements": 1920
+    }
+   }
+  },
+  {
+   "label": "bar in void",
+   "spacing": 5.0,
+   "a_min": 0.001,
+   "nodes": 5577,
+   "elements": 3456,
+   "log_det": 30.793171869636446,
+   "peak_force": 14.589549840898542,
+   "peak_torque": 618.4724656302882,
+   "seconds": 11.795667494880036,
+   "newton_passes_mean": 3.96,
+   "newton_passes_max": 5,
+   "cg_mean": 835.79,
+   "cg_max": 1108,
+   "residual_max": 9.809796518515527e-11,
+   "stalled_steps": 0,
+   "deformation": {
+    "all": {
+     "min_det_F": 0.4611737443490087,
+     "max_stretch": 1.7534509249017296,
+     "inverted": 0,
+     "elements": 3456
+    },
+    "solid": {
+     "min_det_F": 0.6153103429017408,
+     "max_stretch": 1.5542394179533547,
+     "inverted": 0,
+     "elements": 1536
+    },
+    "empty": {
+     "min_det_F": 0.4611737443490087,
+     "max_stretch": 1.7534509249017296,
+     "inverted": 0,
+     "elements": 1920
+    }
+   }
+  },
+  {
+   "label": "bar in void",
+   "spacing": 5.0,
+   "a_min": 0.0001,
+   "nodes": 5577,
+   "elements": 3456,
+   "log_det": 30.78461399685559,
+   "peak_force": 14.579112510546162,
+   "peak_torque": 617.3620342928302,
+   "seconds": 11.855251047993079,
+   "newton_passes_mean": 4.0,
+   "newton_passes_max": 5,
+   "cg_mean": 851.44,
+   "cg_max": 1255,
+   "residual_max": 9.57756138617402e-11,
+   "stalled_steps": 0,
+   "deformation": {
+    "all": {
+     "min_det_F": 0.4610462794811779,
+     "max_stretch": 1.752801700640659,
+     "inverted": 0,
+     "elements": 3456
+    },
+    "solid": {
+     "min_det_F": 0.6161559056216077,
+     "max_stretch": 1.553501475559187,
+     "inverted": 0,
+     "elements": 1536
+    },
+    "empty": {
+     "min_det_F": 0.4610462794811779,
+     "max_stretch": 1.752801700640659,
+     "inverted": 0,
+     "elements": 1920
+    }
+   }
+  },
+  {
+   "label": "bar in void",
+   "spacing": 5.0,
+   "a_min": 1e-06,
+   "nodes": 5577,
+   "elements": 3456,
+   "log_det": 30.783671256268008,
+   "peak_force": 14.577964263383159,
+   "peak_torque": 617.2398047211558,
+   "seconds": 11.796822873875499,
+   "newton_passes_mean": 4.07,
+   "newton_passes_max": 12,
+   "cg_mean": 869.86,
+   "cg_max": 3230,
+   "residual_max": 9.989090577194037e-11,
+   "stalled_steps": 0,
+   "deformation": {
+    "all": {
+     "min_det_F": 0.46103203163684975,
+     "max_stretch": 1.7527301350305688,
+     "inverted": 0,
+     "elements": 3456
+    },
+    "solid": {
+     "min_det_F": 0.6162490374699381,
+     "max_stretch": 1.5534201135218464,
+     "inverted": 0,
+     "elements": 1536
+    },
+    "empty": {
+     "min_det_F": 0.46103203163684975,
+     "max_stretch": 1.7527301350305688,
+     "inverted": 0,
+     "elements": 1920
+    }
+   }
+  },
+  {
+   "label": "perforated bar in void",
+   "spacing": 5.0,
+   "a_min": 0.1,
+   "nodes": 5577,
+   "elements": 3456,
+   "log_det": 30.902835234551482,
+   "peak_force": 14.430442621396292,
+   "peak_torque": 690.4200638336729,
+   "seconds": 11.896780273178592,
+   "newton_passes_mean": 3.84,
+   "newton_passes_max": 5,
+   "cg_mean": 809.13,
+   "cg_max": 1140,
+   "residual_max": 9.933958470632096e-11,
+   "stalled_steps": 0,
+   "deformation": {
+    "all": {
+     "min_det_F": 0.4778857459862003,
+     "max_stretch": 1.7654336205986145,
+     "inverted": 0,
+     "elements": 3456
+    },
+    "solid": {
+     "min_det_F": 0.5699325169002519,
+     "max_stretch": 1.580875738201952,
+     "inverted": 0,
+     "elements": 1368
+    },
+    "empty": {
+     "min_det_F": 0.4778857459862003,
+     "max_stretch": 1.7654336205986145,
+     "inverted": 0,
+     "elements": 2088
+    }
+   }
+  },
+  {
+   "label": "perforated bar in void",
+   "spacing": 5.0,
+   "a_min": 0.01,
+   "nodes": 5577,
+   "elements": 3456,
+   "log_det": 29.750098726844513,
+   "peak_force": 13.17706007899367,
+   "peak_torque": 564.0359483755886,
+   "seconds": 12.371647983090952,
+   "newton_passes_mean": 4.03,
+   "newton_passes_max": 7,
+   "cg_mean": 905.11,
+   "cg_max": 1668,
+   "residual_max": 9.811465338249474e-11,
+   "stalled_steps": 0,
+   "deformation": {
+    "all": {
+     "min_det_F": 0.5010531684315719,
+     "max_stretch": 1.7145530427547937,
+     "inverted": 0,
+     "elements": 3456
+    },
+    "solid": {
+     "min_det_F": 0.6613533470702481,
+     "max_stretch": 1.4974312487001964,
+     "inverted": 0,
+     "elements": 1368
+    },
+    "empty": {
+     "min_det_F": 0.5010531684315719,
+     "max_stretch": 1.7145530427547937,
+     "inverted": 0,
+     "elements": 2088
+    }
+   }
+  },
+  {
+   "label": "perforated bar in void",
+   "spacing": 5.0,
+   "a_min": 0.001,
+   "nodes": 5577,
+   "elements": 3456,
+   "log_det": 29.65789894344763,
+   "peak_force": 13.044722069204607,
+   "peak_torque": 548.8208710115517,
+   "seconds": 12.496632813941687,
+   "newton_passes_mean": 4.1,
+   "newton_passes_max": 8,
+   "cg_mean": 949.5,
+   "cg_max": 2166,
+   "residual_max": 9.503528585481372e-11,
+   "stalled_steps": 0,
+   "deformation": {
+    "all": {
+     "min_det_F": 0.5017701812824904,
+     "max_stretch": 1.8382345434132845,
+     "inverted": 0,
+     "elements": 3456
+    },
+    "solid": {
+     "min_det_F": 0.6736668500018946,
+     "max_stretch": 1.4856391431521194,
+     "inverted": 0,
+     "elements": 1368
+    },
+    "empty": {
+     "min_det_F": 0.5017701812824904,
+     "max_stretch": 1.8382345434132845,
+     "inverted": 0,
+     "elements": 2088
+    }
+   }
+  },
+  {
+   "label": "perforated bar in void",
+   "spacing": 5.0,
+   "a_min": 0.0001,
+   "nodes": 5577,
+   "elements": 3456,
+   "log_det": 29.641672443935974,
+   "peak_force": 13.032480202267747,
+   "peak_torque": 547.225891626661,
+   "seconds": 12.68545904289931,
+   "newton_passes_mean": 4.08,
+   "newton_passes_max": 7,
+   "cg_mean": 946.96,
+   "cg_max": 1895,
+   "residual_max": 9.2281020613927e-11,
+   "stalled_steps": 0,
+   "deformation": {
+    "all": {
+     "min_det_F": 0.4661208577654715,
+     "max_stretch": 1.8571069986120359,
+     "inverted": 0,
+     "elements": 3456
+    },
+    "solid": {
+     "min_det_F": 0.6749810374387409,
+     "max_stretch": 1.4843721670863805,
+     "inverted": 0,
+     "elements": 1368
+    },
+    "empty": {
+     "min_det_F": 0.4661208577654715,
+     "max_stretch": 1.8571069986120359,
+     "inverted": 0,
+     "elements": 2088
+    }
+   }
+  },
+  {
+   "label": "perforated bar in void",
+   "spacing": 5.0,
+   "a_min": 1e-06,
+   "nodes": 5577,
+   "elements": 3456,
+   "log_det": 29.63961691072498,
+   "peak_force": 13.031160622609743,
+   "peak_torque": 547.0492395719652,
+   "seconds": 12.515245399903506,
+   "newton_passes_mean": 4.07,
+   "newton_passes_max": 8,
+   "cg_mean": 944.06,
+   "cg_max": 2197,
+   "residual_max": 9.473490510152935e-11,
+   "stalled_steps": 0,
+   "deformation": {
+    "all": {
+     "min_det_F": 0.46184423824820225,
+     "max_stretch": 1.859303330293155,
+     "inverted": 0,
+     "elements": 3456
+    },
+    "solid": {
+     "min_det_F": 0.6751269131204223,
+     "max_stretch": 1.4842314308498417,
+     "inverted": 0,
+     "elements": 1368
+    },
+    "empty": {
+     "min_det_F": 0.46184423824820225,
+     "max_stretch": 1.859303330293155,
+     "inverted": 0,
+     "elements": 2088
+    }
+   }
+  },
+  {
+   "label": "bar, its own elements only",
+   "spacing": 2.5,
+   "a_min": null,
+   "nodes": 18785,
+   "elements": 12288,
+   "log_det": 30.682806017268277,
+   "peak_force": 14.393540569874316,
+   "peak_torque": 610.1722578019679,
+   "seconds": 35.80005710502155,
+   "newton_passes_mean": 5.66,
+   "newton_passes_max": 6,
+   "cg_mean": 1628.58,
+   "cg_max": 1800,
+   "residual_max": 9.768099911785812e-11,
+   "stalled_steps": 0,
+   "deformation": {
+    "all": {
+     "min_det_F": 0.4950639063208811,
+     "max_stretch": 1.6735538345011298,
+     "inverted": 0,
+     "elements": 12288
+    }
+   }
+  },
+  {
+   "label": "bar in void",
+   "spacing": 2.5,
+   "a_min": 0.1,
+   "nodes": 40625,
+   "elements": 27648,
+   "log_det": 31.497397391290793,
+   "peak_force": 15.501318556177583,
+   "peak_torque": 721.2772218725942,
+   "seconds": 79.15589370205998,
+   "newton_passes_mean": 5.51,
+   "newton_passes_max": 6,
+   "cg_mean": 1570.94,
+   "cg_max": 1792,
+   "residual_max": 9.098205838581817e-11,
+   "stalled_steps": 0,
+   "deformation": {
+    "all": {
+     "min_det_F": 0.3150622876995885,
+     "max_stretch": 2.31831941701822,
+     "inverted": 0,
+     "elements": 27648
+    },
+    "solid": {
+     "min_det_F": 0.3150622876995885,
+     "max_stretch": 1.8026216360104428,
+     "inverted": 0,
+     "elements": 12288
+    },
+    "empty": {
+     "min_det_F": 0.4093388148460214,
+     "max_stretch": 2.31831941701822,
+     "inverted": 0,
+     "elements": 15360
+    }
+   }
+  },
+  {
+   "label": "bar in void",
+   "spacing": 2.5,
+   "a_min": 0.01,
+   "nodes": 40625,
+   "elements": 27648,
+   "log_det": 30.773253336060918,
+   "peak_force": 14.501653275612039,
+   "peak_torque": 621.979463230563,
+   "seconds": 73.22632225393318,
+   "newton_passes_mean": 5.54,
+   "newton_passes_max": 6,
+   "cg_mean": 1586.17,
+   "cg_max": 1800,
+   "residual_max": 9.63556189282202e-11,
+   "stalled_steps": 0,
+   "deformation": {
+    "all": {
+     "min_det_F": 0.363434996591523,
+     "max_stretch": 2.2151698719577406,
+     "inverted": 0,
+     "elements": 27648
+    },
+    "solid": {
+     "min_det_F": 0.47608220617934893,
+     "max_stretch": 1.6883586969373137,
+     "inverted": 0,
+     "elements": 12288
+    },
+    "empty": {
+     "min_det_F": 0.363434996591523,
+     "max_stretch": 2.2151698719577406,
+     "inverted": 0,
+     "elements": 15360
+    }
+   }
+  },
+  {
+   "label": "bar in void",
+   "spacing": 2.5,
+   "a_min": 0.001,
+   "nodes": 40625,
+   "elements": 27648,
+   "log_det": 30.691977081143342,
+   "peak_force": 14.404368114799274,
+   "peak_torque": 611.361510002137,
+   "seconds": 73.29644587403163,
+   "newton_passes_mean": 5.55,
+   "newton_passes_max": 6,
+   "cg_mean": 1594.49,
+   "cg_max": 1800,
+   "residual_max": 9.97526431501177e-11,
+   "stalled_steps": 0,
+   "deformation": {
+    "all": {
+     "min_det_F": 0.3562027861331123,
+     "max_stretch": 2.2035473803936094,
+     "inverted": 0,
+     "elements": 27648
+    },
+    "solid": {
+     "min_det_F": 0.49318067532776183,
+     "max_stretch": 1.6750582651016548,
+     "inverted": 0,
+     "elements": 12288
+    },
+    "empty": {
+     "min_det_F": 0.3562027861331123,
+     "max_stretch": 2.2035473803936094,
+     "inverted": 0,
+     "elements": 15360
+    }
+   }
+  },
+  {
+   "label": "bar in void",
+   "spacing": 2.5,
+   "a_min": 0.0001,
+   "nodes": 40625,
+   "elements": 27648,
+   "log_det": 30.68372446625407,
+   "peak_force": 14.39462349140088,
+   "peak_torque": 610.2912709552586,
+   "seconds": 73.25048591103405,
+   "newton_passes_mean": 5.57,
+   "newton_passes_max": 6,
+   "cg_mean": 1601.66,
+   "cg_max": 1800,
+   "residual_max": 9.980238524931582e-11,
+   "stalled_steps": 0,
+   "deformation": {
+    "all": {
+     "min_det_F": 0.3554092412019291,
+     "max_stretch": 2.202370134317542,
+     "inverted": 0,
+     "elements": 27648
+    },
+    "solid": {
+     "min_det_F": 0.4948758081613294,
+     "max_stretch": 1.6737045236189054,
+     "inverted": 0,
+     "elements": 12288
+    },
+    "empty": {
+     "min_det_F": 0.3554092412019291,
+     "max_stretch": 2.202370134317542,
+     "inverted": 0,
+     "elements": 15360
+    }
+   }
+  },
+  {
+   "label": "bar in void",
+   "spacing": 2.5,
+   "a_min": 1e-06,
+   "nodes": 40625,
+   "elements": 27648,
+   "failed": "NewtonMkNotConverged: newton_mk: the step at time 0.46 ended after 100 Newton passes with free residual 4.418e-04 above its threshold 1.000e-10 (stop_ratio 1e-09). Raise solver.newton_mk.max_newton_passes, rebuild the coar",
+   "seconds": 18.06817407696508,
+   "rollout_failed": "NewtonMkNotConverged: newton_mk: the step at time 0.44 ended after 100 Newton passes with free residual 3.471e-04 above its threshold 1.000e-10 (stop_ratio 1e-09). Raise solver.newton_mk.max_newton_passes, rebuild the coar (after 22 steps)"
+  },
+  {
+   "label": "perforated bar in void",
+   "spacing": 2.5,
+   "a_min": 0.1,
+   "nodes": 40625,
+   "elements": 27648,
+   "log_det": 30.899678484782477,
+   "peak_force": 14.314142016403444,
+   "peak_torque": 683.1381018951344,
+   "seconds": 75.69021329982206,
+   "newton_passes_mean": 5.56,
+   "newton_passes_max": 6,
+   "cg_mean": 1588.69,
+   "cg_max": 1793,
+   "residual_max": 9.970127936289403e-11,
+   "stalled_steps": 0,
+   "deformation": {
+    "all": {
+     "min_det_F": 0.3698323540169837,
+     "max_stretch": 2.248109613443315,
+     "inverted": 0,
+     "elements": 27648
+    },
+    "solid": {
+     "min_det_F": 0.3698323540169837,
+     "max_stretch": 1.7560980368664707,
+     "inverted": 0,
+     "elements": 11136
+    },
+    "empty": {
+     "min_det_F": 0.4141927634103711,
+     "max_stretch": 2.248109613443315,
+     "inverted": 0,
+     "elements": 16512
+    }
+   }
+  },
+  {
+   "label": "perforated bar in void",
+   "spacing": 2.5,
+   "a_min": 0.01,
+   "nodes": 40625,
+   "elements": 27648,
+   "log_det": 29.87784530567335,
+   "peak_force": 13.262865370189015,
+   "peak_torque": 562.4871156434951,
+   "seconds": 79.76000196509995,
+   "newton_passes_mean": 5.83,
+   "newton_passes_max": 7,
+   "cg_mean": 1683.86,
+   "cg_max": 2100,
+   "residual_max": 9.873780364489101e-11,
+   "stalled_steps": 0,
+   "deformation": {
+    "all": {
+     "min_det_F": 0.34264053047197757,
+     "max_stretch": 2.103954210917778,
+     "inverted": 0,
+     "elements": 27648
+    },
+    "solid": {
+     "min_det_F": 0.5485253389307709,
+     "max_stretch": 1.6164699341714928,
+     "inverted": 0,
+     "elements": 11136
+    },
+    "empty": {
+     "min_det_F": 0.34264053047197757,
+     "max_stretch": 2.103954210917778,
+     "inverted": 0,
+     "elements": 16512
+    }
+   }
+  },
+  {
+   "label": "perforated bar in void",
+   "spacing": 2.5,
+   "a_min": 0.001,
+   "nodes": 40625,
+   "elements": 27648,
+   "log_det": 29.679202007839613,
+   "peak_force": 13.185621441890637,
+   "peak_torque": 547.8206739836568,
+   "seconds": 80.54852960514836,
+   "newton_passes_mean": 5.97,
+   "newton_passes_max": 7,
+   "cg_mean": 1733.33,
+   "cg_max": 2100,
+   "residual_max": 9.590234948187292e-11,
+   "stalled_steps": 0,
+   "deformation": {
+    "all": {
+     "min_det_F": 0.12585958346385745,
+     "max_stretch": 2.1077615763554483,
+     "inverted": 0,
+     "elements": 27648
+    },
+    "solid": {
+     "min_det_F": 0.5694632894508255,
+     "max_stretch": 1.5984838610841767,
+     "inverted": 0,
+     "elements": 11136
+    },
+    "empty": {
+     "min_det_F": 0.12585958346385745,
+     "max_stretch": 2.1077615763554483,
+     "inverted": 0,
+     "elements": 16512
+    }
+   }
+  },
+  {
+   "label": "perforated bar in void",
+   "spacing": 2.5,
+   "a_min": 0.0001,
+   "nodes": 40625,
+   "elements": 27648,
+   "log_det": 29.645709252850338,
+   "peak_force": 13.179354743563227,
+   "peak_torque": 546.2889196234856,
+   "seconds": 80.60947508411482,
+   "newton_passes_mean": 6.01,
+   "newton_passes_max": 7,
+   "cg_mean": 1746.42,
+   "cg_max": 2100,
+   "residual_max": 9.372014837418117e-11,
+   "stalled_steps": 0,
+   "deformation": {
+    "all": {
+     "min_det_F": 0.09406925778092158,
+     "max_stretch": 2.126986515871182,
+     "inverted": 0,
+     "elements": 27648
+    },
+    "solid": {
+     "min_det_F": 0.5716236335795125,
+     "max_stretch": 1.5966018595191134,
+     "inverted": 0,
+     "elements": 11136
+    },
+    "empty": {
+     "min_det_F": 0.09406925778092158,
+     "max_stretch": 2.126986515871182,
+     "inverted": 0,
+     "elements": 16512
+    }
+   }
+  },
+  {
+   "label": "perforated bar in void",
+   "spacing": 2.5,
+   "a_min": 1e-06,
+   "nodes": 40625,
+   "elements": 27648,
+   "log_det": 29.641736790248366,
+   "peak_force": 13.178688464754973,
+   "peak_torque": 546.1195334764641,
+   "seconds": 80.69797876779921,
+   "newton_passes_mean": 5.98,
+   "newton_passes_max": 7,
+   "cg_mean": 1737.58,
+   "cg_max": 2100,
+   "residual_max": 9.989847113171872e-11,
+   "stalled_steps": 0,
+   "deformation": {
+    "all": {
+     "min_det_F": 0.09040647979571013,
+     "max_stretch": 2.129154800852907,
+     "inverted": 0,
+     "elements": 27648
+    },
+    "solid": {
+     "min_det_F": 0.5718622277900295,
+     "max_stretch": 1.5963937402593558,
+     "inverted": 0,
+     "elements": 11136
+    },
+    "empty": {
+     "min_det_F": 0.09040647979571013,
+     "max_stretch": 2.129154800852907,
+     "inverted": 0,
+     "elements": 16512
+    }
+   }
+  }
+ ]
+}

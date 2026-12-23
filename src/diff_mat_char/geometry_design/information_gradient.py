@@ -57,6 +57,10 @@ class ShapeGradient(NamedTuple):
     state_cost: float = 0.0
     #: Deformed positions at the end of every step, ``(K, V, 3)``.
     positions: np.ndarray | None = None
+    #: A specimen with per-tet factors only: d objective / d factor of every tet, ``(T,)``.
+    #: A factor scales its tet's stiffness and mass, and with them the direction of the
+    #: tangents with respect to the nominal moduli.
+    factor_gradient: np.ndarray | None = None
 
 
 def _linearize(solver, problem, state, result):
@@ -74,7 +78,9 @@ def log_det_shape_gradient(specimen: Specimen, spline: PoseSpline, *, noise: Sen
     ``log det``; ``rest_gradient`` is then the gradient of ``objective``.
     """
     material = specimen.problem.material
-    one = jnp.ones_like(material.mu)
+    with_factors = specimen.factors is not None
+    # The tangent with respect to a nominal modulus: under per-tet factors, each tet's own factor.
+    one = jnp.asarray(specimen.factors, material.mu.dtype) if with_factors else jnp.ones_like(material.mu)
     seeds = ({"d_mu": one}, {"d_lam": one})
     count = len(seeds)
 
@@ -130,6 +136,11 @@ def log_det_shape_gradient(specimen: Specimen, spline: PoseSpline, *, noise: Sen
     # ---- reverse over the steps
     position_bar, velocity_bar = zero, zero
     tangent_bars = [(zero, zero) for _ in range(count)]
+    factor_gradient = mass_bar = None
+    if with_factors:
+        nominal_mu, nominal_lam = specimen.material_parameters
+        factor_gradient = np.zeros(np.asarray(specimen.factors).shape)
+        mass_bar = np.zeros(specimen.rest_positions.shape[0])
     for k in range(len(steps) - 1, -1, -1):
         solver_, problem, state, result, directions = steps[k]
         if state_bars is not None:
@@ -138,7 +149,15 @@ def log_det_shape_gradient(specimen: Specimen, spline: PoseSpline, *, noise: Sen
             directions, position_bar=position_bar, velocity_bar=velocity_bar,
             reaction_bar=None if own_reaction_bars is None else own_reaction_bars[k],
             direction_bars=[tangent.TangentCotangent(position=tangent_bars[j][0], velocity=tangent_bars[j][1],
-                                                     reaction=reaction_bars[j][k]) for j in range(count)])
+                                                     reaction=reaction_bars[j][k]) for j in range(count)],
+            material=with_factors)
+        if with_factors:
+            # mu = nominal mu * factor and lam likewise; the tangents' own directions are the
+            # factors (d_mu of the first, d_lam of the second); the masses are gathered and
+            # taken to the factors once, below, since they are linear in them.
+            factor_gradient += nominal_mu * np.asarray(pulled.mu) + nominal_lam * np.asarray(pulled.lam)
+            factor_gradient += np.asarray(pulled.direction_materials[0][0]) + np.asarray(pulled.direction_materials[1][1])
+            mass_bar += np.asarray(pulled.mass)
         rest_gradient += np.asarray(pulled.rest_positions)
         position_bar, velocity_bar = pulled.previous_position, pulled.previous_velocity
         tangent_bars = list(pulled.directions)
@@ -146,10 +165,18 @@ def log_det_shape_gradient(specimen: Specimen, spline: PoseSpline, *, noise: Sen
     # tangents start at zero and depend on nothing).
     rest_gradient += np.asarray(position_bar)
     rest_gradient = fold_onto_corners(specimen, rest_gradient)
+    if with_factors:
+        from diff_vbd.setup.topology import build_lumped_masses
+
+        problem = specimen.problem
+        masses = lambda weights: build_lumped_masses(problem.mesh.rest_positions, problem.mesh.tets, weights)  # noqa: E731
+        through_mass = jax.vjp(masses, jnp.asarray(specimen.factors, problem.mesh.rest_positions.dtype))[1](
+            jnp.asarray(mass_bar))[0]
+        factor_gradient = factor_gradient + float(problem.material.density) * np.asarray(through_mass)
     return ShapeGradient(log_det, info, measurement.wrenches, jacobian, rest_gradient,
                          forward_seconds, time.perf_counter() - started,
                          objective=log_det - wrench_value - state_value, wrench_cost=wrench_value,
-                         state_cost=state_value, positions=positions)
+                         state_cost=state_value, positions=positions, factor_gradient=factor_gradient)
 
 
 def fold_onto_corners(specimen: Specimen, nodal: np.ndarray) -> np.ndarray:
