@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import json
+import re
 import time
 from pathlib import Path
 
@@ -158,15 +159,28 @@ def fine_repair(name: str, options: geometry.Options = OPTIONS, *, edge_length: 
     return codesign.ShapeDesign(shape.backend, shape.design, control), record
 
 
-TOPOLOGY_MODES = {"shape": "t4_topology", "joint": "t4_topology_joint"}
+#: The density designs' solids: the field each is cut from. ``joint_repaired`` is the joint
+#: field's solid again with its trajectory shrunk further: the first repair passed on its three
+#: meshes at full scale and the fresh meshes of the comparison then read over the stretch limit.
+TOPOLOGY_MODES = {"shape": "t4_topology", "joint": "t4_topology_joint", "joint_repaired": "t4_topology_joint"}
 
 
 def solid_path(mode: str) -> Path:
-    return DESIGNS / f"{TOPOLOGY_MODES[mode]}_solid.npz"
+    name = "t4_topology_joint_repaired" if mode == "joint_repaired" else TOPOLOGY_MODES[mode]
+    return DESIGNS / f"{name}_solid.npz"
+
+
+def _field_seconds(source: Path) -> float | None:
+    """What optimizing a saved density field cost, with the field it started from."""
+    saved = json.loads(source.with_suffix(".json").read_text())
+    seconds = saved.get("seconds") or (saved["history"][-1]["seconds"] if saved.get("history") else None)
+    if seconds is not None and saved.get("started_from"):
+        seconds += _field_seconds(Path(saved["started_from"])) or 0.0
+    return seconds
 
 
 def topology_solid(mode: str = "shape", options: geometry.Options = OPTIONS, *, edge_length: float = 1.8,
-                   log=print) -> dict:
+                   start_scale: float = 1.0, shrink: float = 0.98, log=print) -> dict:
     """Reconstruct the solid of a saved density design and repair its trajectory on fine meshes.
 
     The density design (``topology.py``) is a field; this is the design that counts: the solid at
@@ -191,10 +205,12 @@ def topology_solid(mode: str = "shape", options: geometry.Options = OPTIONS, *, 
     record = {"mode": mode, "variables": built.variables, "threshold": built.threshold,
               "geometry": dataclasses.asdict(report), "geometry_violations": report.violations(options.hard_limits),
               "log_det_density_model": field["log_det_density_model"], "grey_fraction": field["grey_fraction"],
-              "field_seconds": field["history"][-1]["seconds"] if field.get("history") else None}
+              "field_seconds": _field_seconds(source)}
     try:
-        control, found, shrinks = repair(backend, backend.bar(), np.asarray(field["control"]), fine, attempts=12, log=log)
-        record.update(repaired_at=edge_length, shrinks=shrinks, scale=0.98 ** shrinks, validation=found.record())
+        control, found, shrinks = repair(backend, backend.bar(), start_scale * np.asarray(field["control"]), fine,
+                                         shrink=shrink, attempts=12, log=log)
+        record.update(repaired_at=edge_length, shrinks=shrinks, scale=start_scale * shrink ** shrinks,
+                      validation=found.record())
     except RuntimeError as error:  # the solid breaks a limit at every scale tried: that is the result
         control = np.asarray(field["control"])
         record.update(repaired_at=edge_length, repair_failed=str(error))
@@ -274,7 +290,19 @@ ABLATION_ROWS = (
     ("neural SDF, joint (abandoned)", "neural, joint", "t4_neural_joint.json"),
     ("topology solid, fixed trajectory", "topology, shape", "t4_topology_solid.json"),
     ("topology solid, joint", "topology, joint", "t4_topology_joint_solid.json"),
+    ("topology solid, joint, trajectory shrunk", "topology, joint_repaired", "t4_topology_joint_repaired_solid.json"),
 )
+
+
+def _worst(violations) -> list[str]:
+    """One entry per kind of violation, with the largest value any mesh showed."""
+    worst: dict[str, tuple[float, str]] = {}
+    for text in violations:
+        found = re.match(r"(.*?) (?:at )?([0-9.]+)", text)
+        label, value = (found.group(1), found.group(2)) if found else (text, "0")
+        if label not in worst or float(value) > worst[label][0]:
+            worst[label] = (float(value), f"{label} {value}" if found else text)
+    return sorted(entry for _, entry in worst.values())
 
 
 def ablation(record: dict | None = None) -> dict:
@@ -292,7 +320,8 @@ def ablation(record: dict | None = None) -> dict:
             saved = json.loads((DESIGNS / source).read_text())
             seconds = saved.get("seconds") or 0.0
             # A reconstructed solid's cost is the field's optimization plus its own repair.
-            seconds += saved.get("field_seconds") or 0.0
+            if saved.get("backend") == "topology solid":
+                seconds += _field_seconds(DESIGNS / f"{TOPOLOGY_MODES[saved['mode']]}.npz") or 0.0
             row["minutes"] = seconds / 60.0 if seconds else None
         for size in sizes:
             found = record[size].get(name)
@@ -302,7 +331,7 @@ def ablation(record: dict | None = None) -> dict:
             row["sizes"][size] = {
                 "mean": found["mean"], "sd": found["sd"], "meshes": len(found["meshes"]), "feasible": found["feasible"],
                 "gain": None if reference[size] is None else found["mean"] - reference[size],
-                "violations": sorted({v.split(",")[0].split(" at ")[0] for mesh in found["meshes"] for v in mesh["violations"]}),
+                "violations": _worst(v for mesh in found["meshes"] for v in mesh["violations"]),
             }
         rows.append(row)
     return {"sizes": sizes, "reference": "bar, its best trajectory", "rows": rows}
@@ -348,7 +377,9 @@ def main() -> None:
         ABLATION.write_text(json.dumps(result, indent=1))
         print(ablation_table(result))
     elif args.topology_solid:
-        record = topology_solid(args.topology_solid)
+        repaired = args.topology_solid == "joint_repaired"
+        record = topology_solid(args.topology_solid, start_scale=0.96 if repaired else 1.0,
+                                shrink=0.96 if repaired else 0.98)
         print(f"wrote {solid_path(args.topology_solid)}: "
               + (f"log det {record['validation']['mean']:.3f} (sd {record['validation']['sd']:.3f}) at "
                  f"{record['repaired_at']:g} mm, scale {record['scale']:.3f}" if "validation" in record

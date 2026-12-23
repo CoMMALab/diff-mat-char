@@ -142,9 +142,7 @@
      "feasible": false,
      "gain": 1.7652433218040962,
      "violations": [
-      "Fy",
-      "largest principal stretch 2.030",
-      "largest principal stretch 2.218",
+      "Fy 104.4",
       "largest principal stretch 2.376"
      ]
     }
@@ -172,6 +170,58 @@
      "violations": [
       "largest principal stretch 1.574"
      ]
+    }
+   }
+  },
+  {
+   "design": "topology solid, joint",
+   "variables": 2592,
+   "minutes": 160.89060219409828,
+   "sizes": {
+    "2.5": {
+     "mean": 30.747421664189563,
+     "sd": 0.035751885369069425,
+     "meshes": 5,
+     "feasible": false,
+     "gain": 0.14896117156165545,
+     "violations": [
+      "largest principal stretch 1.530"
+     ]
+    },
+    "1.8": {
+     "mean": 30.850766896795665,
+     "sd": 0.14715394436251042,
+     "meshes": 3,
+     "feasible": false,
+     "gain": 0.21928933129937178,
+     "violations": [
+      "largest principal stretch 1.598"
+     ]
+    }
+   }
+  },
+  {
+   "design": "topology solid, joint, trajectory shrunk",
+   "variables": 2592,
+   "minutes": 160.92390049296228,
+   "sizes": {
+    "2.5": {
+     "mean": 30.38712554759449,
+     "sd": 0.017139733130958415,
+     "meshes": 5,
+     "feasible": false,
+     "gain": -0.21133494503341765,
+     "violations": [
+      "largest principal stretch 1.587"
+     ]
+    },
+    "1.8": {
+     "mean": 30.45640988674222,
+     "sd": 0.060463752794562065,
+     "meshes": 3,
+     "feasible": true,
+     "gain": -0.17506767875407192,
+     "violations": []
     }
    }
   }

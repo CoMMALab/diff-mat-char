@@ -27,7 +27,8 @@ from pathlib import Path
 import numpy as np
 
 from diff_mat_char.experiment_design import animate as base
-from diff_mat_char.geometry_design import demo, tetmesh
+from diff_mat_char.geometry_design import demo_thrust2 as demo
+from diff_mat_char.geometry_design import tetmesh
 from diff_mat_char.geometry_design import optimize_geometry as geometry
 
 DEFAULT_OUT = Path("runs") / "geometry_animations"

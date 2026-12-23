@@ -13,8 +13,10 @@ Three things live here:
   choosing the six-DoF fixture trajectory that tells the most about a specimen's material
   parameters, on diff-vbd's `newton_mk` solver. See [the demonstration](#experiment-design-demonstration).
 - **Geometry design** ([`src/diff_mat_char/geometry_design`](src/diff_mat_char/geometry_design)):
-  choosing the specimen's shape as well, a neural signed-distance field optimized together
-  with the trajectory. See [the co-design demonstration](#geometry-and-trajectory-co-design).
+  choosing the specimen's shape as well, alone or together with the trajectory, through
+  interchangeable geometry representations (spline sections, free-form deformation, a neural
+  signed-distance field, a density field). See
+  [information-optimal specimen design](#information-optimal-specimen-design).
 - **Legacy fitting** (`dmc-fit` and friends): still on the in-house hex FEM engine. The last
   commit before the diff-vbd work is tagged `legacy-hex-fem`, and reference outputs from it
   are in [`tests/baselines`](tests/baselines).
@@ -116,106 +118,219 @@ recovery), `optimize`, `demo`. How each was checked, with numbers, is in
 uv run pytest tests/test_experiment_design_*.py -m "not slow"    # about three minutes on the GPU
 ```
 
-## Geometry and trajectory co-design
+## Information-optimal specimen design
 
-```bash
-uv run python -m diff_mat_char.geometry_design.demo --samples 10
-```
+The specimen no longer has to be a bar. Its shape is designed, alone or together with the
+fixture trajectory, for the same criterion as the trajectory: the log-determinant of the
+Fisher information that the six-axis wrench record carries about (mu, lam). The optimizer
+does not know what describes the shape. A geometry *backend*
+([`backend.py`](src/diff_mat_char/geometry_design/backend.py)) offers design variables, a
+simulation specimen for the current design, the pull-back of a gradient in nodal rest
+positions to its variables, its own penalties and hard checks, and a conforming solid meshed
+afresh for validation. The information adjoint, the merit, the step control and the
+validation logic are shared.
+
+| Backend | What the design variables are | Variables |
+|---|---|---|
+| Spline sections ([`parametric.py`](src/diff_mat_char/geometry_design/parametric.py)) | cubic B-splines along the axis for the section's semi-axes, centre offsets and twist; a smooth map of the bar | 40 |
+| Free-form deformation ([`ffd.py`](src/diff_mat_char/geometry_design/ffd.py)) | displacements of a 4 x 4 x 10 B-spline control lattice around the bar | 288 |
+| Neural SDF ([`sdf.py`](src/diff_mat_char/geometry_design/sdf.py)) | weights of a network correcting the bar's distance field: piecewise-differentiable shape optimization with periodic remeshing | 2,273 |
+| Density ([`density.py`](src/diff_mat_char/geometry_design/density.py), [`topology.py`](src/diff_mat_char/geometry_design/topology.py)) | one density per element of a fixed 5 mm background mesh of the 30 x 30 x 80 mm envelope (filter, projection, SIMP on stiffness and mass) | 2,592 |
+
+### The rules every number here obeys
+
+- **Equal volume.** Every design has the bar's volume to within 0.5% (measured: 0.07% or
+  less). Nothing is gained by adding material.
+- **Identical mounting.** The two 20 x 20 mm bonded faces and the 10 mm zones behind them
+  are the bar's, in every backend.
+- **Identical limits.** The rig's wrench, speed and acceleration limits; largest principal
+  stretch 1.5; a stretch averaged over 5 mm, limit 1.5, everywhere including the mounting
+  zones; peel and shear traction on the bonded faces, 0.65 MPa each; 4 mm minimum feature;
+  30 x 30 mm envelope; one connected body. A design outside any of them on any mesh is
+  marked, not quoted as a result.
+- **Quadratic tetrahedra, fresh meshes.** Linear tets lock at nu = 0.45 and are used for no
+  number here. Designs are optimized on a 5 mm mesh; every reported number is a mean and
+  standard deviation over meshes the optimizer never saw: five at 2.5 mm and three at
+  1.8 mm.
+- **A density design counts only as its solid.** Intermediate density cannot be made. The
+  density field is thresholded to the bar's volume, its surface extracted and meshed
+  conformingly ([`solid.py`](src/diff_mat_char/geometry_design/solid.py)), and that solid is
+  judged like every other design. The density model's own log det is shown only to state
+  the gap.
+
+### Results
+
+log det of the Fisher information; +- is the standard deviation over fresh meshes. "Gain" is
+over the bar under its best trajectory at 1.8 mm. Record:
+[`assets/designs/t4_comparison.json`](assets/designs/t4_comparison.json) and
+[`docs/figures/thrust4_ablation.json`](docs/figures/thrust4_ablation.json).
+
+| Design | Variables | 2.5 mm (5 meshes) | 1.8 mm (3 meshes) | Gain | Inside every limit |
+|---|---|---|---|---|---|
+| Bar, Thrust 1's trajectory | 0 | 28.433 +- 0.007 | 28.426 +- 0.051 | -2.21 | yes |
+| Bar, its best trajectory | 0 | 30.599 +- 0.003 | 30.632 +- 0.001 | 0 | yes |
+| Spline sections, shape only | 40 | 30.989 +- 0.012 | 31.004 +- 0.007 | +0.37 | yes |
+| Free-form deformation, shape only | 288 | 30.992 +- 0.007 | 31.006 +- 0.016 | +0.37 | yes |
+| Neural SDF, shape only | 2,273 | 31.299 +- 0.016 | 31.296 +- 0.014 | +0.66 | yes |
+| Spline sections, joint | 40 | 31.252 +- 0.007 | 31.273 +- 0.013 | +0.64 | marginal: stretch 1.511 on 1 of 7 meshes at 1.8 mm |
+| **Free-form deformation, joint** | 288 | **31.463 +- 0.005** | **31.531 +- 0.077** | **+0.90** | yes |
+| Neural SDF, joint | 2,273 | 31.933 +- 0.033 | 32.397 +- 0.413 | | **no**: stretch 2.0 to 2.4 at 1.8 mm |
+| Bar, reconstructed from its density field (control) | 0 | 30.533 +- 0.015 | 30.509 +- 0.032 | -0.12 | yes |
+| Density, shape only, as a solid | 2,592 | 30.589 +- 0.040 | 30.620 +- 0.063 | -0.01 | marginal: stretch 1.574 on 1 of 6 meshes at 1.8 mm |
+| Density, joint, as a solid | 2,592 | 30.747 +- 0.036 | 30.851 +- 0.147 | | **no**: stretch 1.51 to 1.60 on 5 of 8 fresh meshes |
+| Density, joint, as a solid, trajectory shrunk to 0.96 | 2,592 | 30.387 +- 0.017 | 30.456 +- 0.060 | -0.18 | **no**: stretch 1.59 on 2 of 5 meshes at 2.5 mm |
+
+"Shape only" is the shape under the bar's best trajectory; "joint" is shape and trajectory
+optimized together by alternation.
+
+### What was shown, and the control each claim survived
+
+1. **A designed shape is more informative than the bar under the same trajectory, at equal
+   volume.** All three shape backends, both mesh sizes, inside every limit: +0.37 (spline
+   sections), +0.37 (free-form deformation), +0.66 (neural SDF) against mesh scatter of
+   0.001 to 0.016. Controls survived: equal volume; quadratic elements; fresh meshes at two
+   sizes; the averaged stretch and bonded-face limits.
+2. **A joint design is more informative than the best trajectory on the bar and than the
+   shape alone, for the free-form-deformation backend.** +0.90 over the bar's best trajectory
+   and +0.53 over its own shape under that trajectory, at 1.8 mm, with margin on the stretch
+   limit (1.46 to 1.47). Same controls. Nearly all of the joint gain over the shape alone
+   comes from re-optimizing the trajectory for the shape.
+3. **Forty spline variables do as well as 288 lattice variables for the shape alone**
+   (30.989 +- 0.012 against 30.992 +- 0.007). As joint designs the lattice is 0.21 to 0.26
+   ahead and keeps margin on the stretch limit where the spline design has none.
+4. **The neural SDF earns its place as a shape, and only there.** Its shape under the bar's
+   trajectory is 0.3 ahead of both other backends, outside the noise.
+
+### Which representation earns its place
+
+Per unit of complexity the spline sections give the most: 40 variables buy +0.64 as a joint
+design (+0.37 as a shape), and the free-form deformation's 288 buy +0.90 (+0.37). The
+lattice's extra 248 variables are worth nothing for the shape alone and 0.21 to 0.26 for the
+joint design, with margin on the stretch limit that the spline design lacks: the
+free-form-deformation joint design is the one to build. The neural SDF's 2,273 weights buy
+0.3 more as a shape and nothing usable as a joint design; the density field's 2,592
+variables buy nothing. Inside the noise: spline sections against free-form deformation as
+shapes, and the fixed-trajectory density solid against the bar. Optimization cost was 2 to
+4 hours for each joint design on one RTX 4090, and about 2.7 hours for the density designs
+with their reconstruction.
+
+### What failed, and what the bar still wins
+
+- **The neural SDF joint design fails at 1.8 mm.** It passed validation at 2.5 mm (31.93,
+  inside every limit) and at 1.8 mm reads a largest stretch of 2.0 to 2.4: a handful of
+  elements at one corner where the moving mount meets the free surface are crushed
+  mid-trajectory, and neither the 5 mm optimization mesh nor the 2.5 mm validation meshes
+  resolve it. Shrinking its trajectory until it is inside every limit leaves 30.52, below
+  the bar. The neural route for joint designs was abandoned at that point; its numbers stay
+  in the table as measured.
+- **Validation at 2.5 mm does not certify a joint design against the pointwise stretch limit
+  at the mount edge.** One of three joint designs passed it and failed at 1.8 mm; a second
+  sits on the limit. Designs are now checked, and their trajectories repaired, at 1.8 mm
+  (`designs --mode joint_fine`).
+- **Topology optimization gained nothing that survives as a solid.** In the density model
+  the optimized fields read 31.34 (fixed trajectory) and 32.26 (joint) against 30.79 for the
+  bar as a density field, with 98% of the elements black or white, the volume on the bar's
+  and the merit rising within every continuation stage. As conforming solids they read 30.62
+  and 30.85 at 1.8 mm: gaps of 0.7 and 1.4 between the model and the thing it models.
+  - The fixed-trajectory solid is level with the bar (-0.01, inside its mesh scatter of
+    0.04 to 0.06) and sits on the stretch limit (over it on 1 of 6 meshes at 1.8 mm).
+  - The joint solid is 0.15 to 0.22 above the bar but over the stretch limit on 5 of 8 fresh
+    meshes; with its trajectory shrunk by 4% it is 0.18 to 0.21 below the bar and still over
+    the limit on 2 of 5 meshes at 2.5 mm. Neither version is a result.
+  - The two fields are nearly the bar (the joint field differs from the fixed-trajectory one
+    in one element of 3,456). The density-model gain comes from the 2% of near-threshold
+    elements: at the sharpest projection, changes of a few hundredths in a handful of
+    densities move the model's log det by more than 1.
+  - Reconstruction itself costs 0.07 to 0.12 (the control row): the bar put through the same
+    thresholding and smoothing comes back with rounded edges.
+  - This is one density formulation on one 5 mm grid (filter radius 7.5 mm, SIMP exponent 3,
+    the same factor on stiffness and mass). A finer grid, a robust formulation, or a
+    stretch constraint posed on the solid were not tried.
+
+### Still not established
+
+- Anything physical. Every number is simulated; no specimen has been made or tested.
+- The limits themselves. The averaging radius (5 mm), the averaged-stretch limit (1.5), the
+  bonded-face limits (0.65 MPa, with no bond-strength data behind them), the 4 mm feature and
+  the sensor noise model are assumptions.
+- Sensitivity of the ranking to the noise model and to the assumed material (E = 1.31 MPa,
+  nu = 0.45, stable Neo-Hookean); whether the designs still help when the material model is
+  wrong (model form); how much of each backend's design space the optimizer explored. All
+  deferred.
+- nu = 0.49. log det is not mesh-converged there with either element; everything here is at
+  0.45.
+- Global optimality. Each design is one run from the bar; the shape gradient's linear range
+  is short (under 0.5 mm of boundary motion), and the optimizers are local.
+- A neural SDF joint design with its trajectory re-optimized under 1.8 mm validation: not
+  attempted.
+- That density-based topology optimization cannot help here. What was shown is that this
+  formulation did not, and that its density model was not a usable predictor of the solid.
+- Three or five meshes do not certify a design that sits on a pointwise limit: two repairs
+  passed on their three meshes and the next fresh meshes read over the stretch limit. The
+  pointwise stretch at the mount edge is not mesh-converged.
+- Not attempted at all: classical level-set evolution with topological derivatives;
+  unfitted or SDF-native mechanics; physical experiments.
+
+### Running it
 
 Needs what the experiment-design demonstration needs, plus the
 [fTetWild](https://github.com/wildmeshing/fTetWild) binary, which meshes the shapes: build it
-and put it at `~/.local/bin/fTetWild`, or point `DMC_FTETWILD` at it. With `--samples 10` it
-takes about seven minutes; the default 60 takes about half an hour. It writes
-`runs/geometry_design_demo/geometry_design_demo.{png,json}` and prints a table and, for each
-of the three claims below, PASS or FAIL.
-
-The specimen no longer has to be a bar. Its shape is a neural signed-distance field: the
-exact distance field of the 20 x 20 x 80 mm bar plus a small network's correction, switched
-off within 10 mm of the two mounting faces so the bonded ends never change. The shape is
-optimized for the same criterion as the trajectory, the log-determinant of the Fisher
-information about (mu, lam), inside limits: the rig's wrench and motion limits, a largest
-stretch of 1.5, a volume of 70% to 110% of the bar's, a 30 x 30 mm envelope, a 4 mm minimum
-feature, one connected body. The script compares five designs:
-
-- the bar under a **manual trajectory** (pull with twist) and under **Thrust 1's optimized
-  trajectory**, as in the demonstration above;
-- the bar under **its best trajectory**: Thrust 1's optimizer run again on the finer mesh
-  used here (trajectory only);
-- the **optimized shape** under Thrust 1's optimized trajectory (geometry only);
-- the **joint design**: shape and trajectory optimized together, alternating the two.
-
-![Bar, optimized shape and joint design](docs/figures/geometry_design_demo.png)
-
-The committed figure and its data ([`docs/figures`](docs/figures)) are one run with
-`--samples 200 --out docs/figures` (about 70 minutes). Standard errors are the Monte Carlo
-ones, as a percentage of the parameter; the two right-hand columns are the same designs
-averaged over several fresh meshes (five at 2.5 mm, three at 1.6 mm), from
-[`assets/designs/joint_d_optimal.json`](assets/designs/joint_d_optimal.json):
-
-| Design | log det, this run | error in mu | error in lam | log det, 2.5 mm meshes | log det, 1.6 mm meshes |
-|---|---|---|---|---|---|
-| Bar, manual trajectory | 25.17 | 0.067% | 1.63% | | |
-| Bar, Thrust 1's optimized trajectory | 29.74 | 0.021% | 0.37% | 29.75 ± 0.03 | 29.13 ± 0.03 |
-| Bar, its best trajectory | 31.35 | 0.014% | 0.21% | 31.40 ± 0.05 | 30.96 ± 0.01 |
-| Optimized shape, Thrust 1's trajectory | 31.16 | 0.015% | 0.21% | 30.92 ± 0.09 | 30.50 ± 0.05 |
-| Joint design | 31.75 | 0.012% | 0.16% | 31.69 ± 0.09 | 31.19 ± 0.05 |
-
-The three claims, on this run:
-
-1. **A designed shape is more informative than the bar under the same trajectory**: 31.16
-   against 29.74.
-2. **The joint design beats both the trajectory-only and the geometry-only designs**, with
-   every design inside every limit: 31.75 against 31.35 and 31.16.
-3. **Monte Carlo recovery matches the prediction**: for the three optimized designs the
-   variance of the fits is within 9% of the Cramer-Rao bound (200 fits resolve 30%), and the
-   fits fill the predicted region.
-
-Every run meshes the shapes anew and the mesher is not reproducible, so log det of one design
-moves by about 0.1 between runs (the optimized shape's mesh in this run was a favourable one:
-31.16 against an average of 30.92). The averaged columns are the ones to quote.
-
-What the optimizer does to the bar is modest: it thickens it towards the sensor end (the
-cross-section grows by about 40% just before the mounting zone) within the volume cap. Most
-of the improvement over Thrust 1's design comes from re-optimizing the trajectory on the finer
-mesh; the shape adds a further 0.2 to 0.3 in log det on top of the best trajectory, which is
-small but three to five times the scatter between meshes, at two mesh sizes. Every number is
-simulated, with a placeholder noise model, on linear tetrahedra at a Poisson ratio of 0.45,
-where log det itself still falls as the mesh is refined (compare the two columns).
-
-Blender animations of the three optimized designs are in [`docs/animations`](docs/animations)
-(`bar_best_trajectory.mp4`, `optimized_shape.mp4`, `joint_design.mp4`), made by
+and put it at `~/.local/bin/fTetWild`, or point `DMC_FTETWILD` at it.
 
 ```bash
-uv run python -m diff_mat_char.geometry_design.animate --azimuth 305 --set ground_drop=0
+uv run python -m diff_mat_char.geometry_design.demo                 # about half an hour
+uv run python -m diff_mat_char.geometry_design.demo --all           # also the shape-only designs
+uv run python -m diff_mat_char.geometry_design.demo --edge-length 1.8   # the finer check; several times slower
 ```
 
-with the same renderer, found the same way, as the animations above.
+The demonstration meshes every committed design afresh with quadratic tetrahedra at 2.5 mm
+(two meshes each by default), simulates its trajectory, and prints PASS or FAIL per design for
+each control: `volume` (the bar's to 0.5%), `mounts` (unchanged), `geometry` (one body, inside
+the envelope, no feature under 4 mm), `rig` (wrench, speed, acceleration), `stretch` (at most
+1.5) and `safety` (averaged stretch, peel, shear). It then prints PASS or FAIL for each claim
+above, where one design beats another only if it passes every control on every mesh and its
+lowest log det clears the other's highest by twice the mesh scatter on record for the two. It writes
+`runs/geometry_design_demo/geometry_design_demo.json`. Expect FAIL where this section reports
+a failure: the density design against the bar, and at 1.8 mm the neural SDF joint design's
+stretch. Numbers move by a few hundredths between runs because the mesher is not reproducible.
 
-The committed designs are in [`assets/designs`](assets/designs). To make them again (hours,
-not minutes: the first is about one hour, the last about three):
+The committed designs are in [`assets/designs`](assets/designs) (`t4_*`). To make them again
+(hours each on one RTX 4090; the table above took about a day):
 
 ```bash
-uv run python -m diff_mat_char.geometry_design.optimize_geometry --updates 200 --evaluations 400   # shape, Thrust 1's trajectory
-uv run python -m diff_mat_char.geometry_design.optimize_geometry --compare                          # ... against the bar, fresh meshes
-uv run python -m diff_mat_char.geometry_design.codesign --bar-only --trajectory-evaluations 150      # the bar's best trajectory
-uv run python -m diff_mat_char.geometry_design.codesign --rounds 2                                   # the joint design
-uv run python -m diff_mat_char.geometry_design.codesign --compare                                    # all four, fresh meshes, two sizes
+uv run python -m diff_mat_char.geometry_design.designs --bar-trajectory                  # the bar's best trajectory
+uv run python -m diff_mat_char.geometry_design.designs --backend sections --mode shape   # also ffd, neural
+uv run python -m diff_mat_char.geometry_design.designs --backend ffd --mode joint
+uv run python -m diff_mat_char.geometry_design.topology                                  # the density field
+uv run python -m diff_mat_char.geometry_design.topology --joint                          # ... alternated with the trajectory
+uv run python -m diff_mat_char.geometry_design.designs --topology-solid shape            # its solid, repaired at 1.8 mm; also joint
+uv run python -m diff_mat_char.geometry_design.designs --compare                         # every saved design, fresh meshes, two sizes
+uv run python -m diff_mat_char.geometry_design.designs --ablation                        # the table
 ```
 
-How it works, in the order the pieces build on each other: `sdf` (the field, its mask, volume
-and Eikonal term), `extraction` and `tetmesh` (dual contouring with the field's own Hermite
-data, then fTetWild: forward only, nothing is differentiated through them), `mesh_motion`
-(between remeshes the mesh follows the field at fixed connectivity: boundary nodes slide to the
-zero level set, interior nodes by harmonic extension; this is the differentiable map from the
-network's weights to nodal coordinates), `shape_sensitivity` and `information_gradient` (the
-derivative of log det with respect to the nodal rest coordinates: forward over the two
-material parameters, reverse over the shape, through diff-vbd's `StepLinearization.pull`),
-`constraints`, `optimize_geometry`, `codesign`, `demo`. How each was checked, with numbers, and
-what is assumed, is in [`docs/thrust2-progress.md`](docs/thrust2-progress.md).
+Blender animations of the bar and of the spline-section and free-form-deformation designs:
 
 ```bash
-uv run pytest tests/test_geometry_design_*.py    # about half an hour on the GPU
+uv run python -m diff_mat_char.geometry_design.animate --thrust4     # writes runs/thrust4_animations/*.mp4
 ```
+
+How each piece was checked, with numbers, is in
+[`docs/thrust4-progress.md`](docs/thrust4-progress.md) (this section),
+[`docs/thrust3-progress.md`](docs/thrust3-progress.md) (the objective: element choice, mesh
+convergence, the gradient under remeshing) and
+[`docs/thrust2-progress.md`](docs/thrust2-progress.md) (the first neural-SDF co-design).
+
+```bash
+uv run pytest tests/test_geometry_design_*.py    # GPU; over an hour
+```
+
+### The earlier co-design result (superseded)
+
+An earlier version of this section reported a neural-SDF joint design at 31.75 against 31.35
+for the bar ([`docs/figures/geometry_design_demo.png`](docs/figures/geometry_design_demo.png),
+animations in [`docs/animations`](docs/animations), script `geometry_design.demo_thrust2`). Those numbers were computed on linear
+tetrahedra, which lock at nu = 0.45, and the shape carried 108% of the bar's volume. They are
+kept for the record and are replaced by the table above.
 
 ## Fitting models to `disp_smoothed.csv`
 

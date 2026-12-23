@@ -1148,3 +1148,119 @@ scale 0.980:
 - Tests before the commit (linbox03, GPU alone): `test_geometry_design_topology.py`,
   `..._solid.py`, `..._density.py`, `..._designs.py`: 23 passed in 2 min 18 s. The full
   suite was read at step 7 and nothing outside these modules changed since.
+
+**Step 8b, the joint run: done (2026-12-23 00:05, local GPU shared with another user,
+110 min; `assets/designs/t4_topology_joint.npz` + `.json`, `runs/t4logs/topology_joint.log`).**
+Two rounds from the 8a field. Density-model log det, labelled as such:
+- round 1: trajectory 31.341 -> 31.612 (62 trajectories), field stages -> 31.861;
+- round 2: trajectory 31.861 -> 32.344 (74 trajectories), field stages -> **32.260**.
+End: grey fraction 2.0% (98% black-or-white), volume 1.0000, wrench use 0.970, stretch of
+the full designable elements 1.376, merit non-decreasing within every stage (49 field
+evaluations, 29 steps refused). Step 8's check is met for both halves.
+What to make of it:
+- The field barely moved: against the 8a field ONE element of 3,456 crosses 0.5 and the
+  largest change of any density is 0.05. Whatever is real in the joint gain is the
+  trajectory.
+- The density model is not a smooth function of the field at beta = 32. In round 2, with
+  the trajectory fixed, the same field read 30.98 at the start of the beta = 32 stage and
+  32.26 after steps of 0.004 to 0.016 in the design variables, with refused trials at
+  31.35 and 31.65 in between. Changes of over 1 in log det from density changes of a few
+  hundredths in a handful of elements are not a property of any solid. The 2% of
+  near-threshold elements carry the density model's gain.
+- Step 9 for this design is running on linbox03 (`~/t4logs/step9j.sh`: `solid_joint.log`,
+  then `compare4.log`). The solid: threshold 0.470, volume 99.96%, one piece, thinnest
+  feature 8 mm.
+
+**Step 9, the joint design's solid (2026-12-23 01:10; `t4_topology_joint_solid.npz`, record
+in `t4_comparison.json`, both copied back).** Threshold 0.470, volume 99.96%, one piece,
+feature at least 8 mm. The repair passed at full trajectory scale on its three 1.8 mm
+meshes (30.790 +- 0.086). Fresh meshes then:
+
+| | 2.5 mm (5) | 1.8 mm (3) |
+|---|---|---|
+| joint topology solid, trajectory at 1.000 | 30.747 +- 0.036, stretch over 1.5 on 2 of 5 (1.530, 1.505) | 30.851 +- 0.147, stretch over 1.5 on 3 of 3 (1.593, 1.598, 1.519) |
+| the same field in the density model (NOT a performance) | 32.260 | |
+
+- Gap to the density model: 1.41 to 1.51. Against the conforming bar: +0.15 / +0.22, but
+  **outside the stretch limit** on 5 of 8 fresh meshes, so it is not a result. The repair's
+  three meshes passed by chance (three meshes cannot certify a design that sits on a
+  limit; the same thing happened to the fixed-trajectory solid, 1 of 6).
+- Follow-up running on linbox03 (`~/t4logs/step9r.sh`: `solid_joint_repaired.log`, then
+  `compare5.log`): the same solid with the trajectory shrunk further, from 0.96 in steps of
+  0.96, until three fresh 1.8 mm meshes are inside every limit; saved as
+  `t4_topology_joint_repaired_solid.npz`, compared as "topology, joint_repaired". NOTE: the
+  repair's log prints the scale relative to its start, so its "1.000" is 0.96.
+- `designs._field_seconds` now counts a joint field's cost with the field it started from
+  (8a 26.6 min + 8b 110 min = 136.7 min).
+
+**Step 11, the demo (uncommitted).** `geometry_design/demo.py` is new: every committed
+design on fresh 2.5 mm quadratic meshes (two each by default), PASS/FAIL per control
+(volume, mounts, geometry, rig, stretch, safety), then PASS/FAIL per claim. The Thrust 2
+demo is kept as `demo_thrust2.py` (test renamed to `test_geometry_design_demo_thrust2.py`).
+Smoke run (local, shared GPU, 11 min, 3 designs x 1 mesh): bar 30.598, FFD joint 31.464,
+density shape solid 30.638, all controls PASS; matches the record (30.598 +- 0.003, 31.463
++- 0.005, 30.589 +- 0.040). It showed the first claim rule (lowest mesh above the other's
+highest) calling 30.638 against 30.598 a win, which is inside the density solid's recorded
+scatter. Rule changed: the margin must exceed twice the larger recorded sd of the two
+designs at that mesh size; a test covers that case. Simulation-free tests: 3 passed (and
+the Thrust 2 demo's 8).
+
+**Step 9, the joint solid with its trajectory shrunk (2026-12-23 02:14;
+`t4_topology_joint_repaired_solid.npz`, copied back).** The repair at scale 0.96 passed on
+its three 1.8 mm meshes (30.491 +- 0.109). Fresh meshes:
+
+| | 2.5 mm (5) | 1.8 mm (3) |
+|---|---|---|
+| joint topology solid, trajectory at 0.96 | 30.387 +- 0.017, stretch over 1.5 on 2 of 5 (1.587, 1.585; the others 1.42) | 30.456 +- 0.060, inside every limit (1.42, 1.48, 1.42) |
+
+Below the conforming bar by 0.21 / 0.18 and still over the stretch limit on some meshes:
+the stretch is bimodal (about 1.42 or about 1.59), a local feature of the reconstructed
+surface that only some meshes resolve. No further shrinking: it only lowers a number
+already under the bar. **Step 9 is finished, and its answer is negative for both density
+designs**: the fixed-trajectory solid is level with the bar and marginal on the stretch
+limit; the joint solid is over the limit at full scale and under the bar once shrunk.
+
+## Step 10: the ablation (done)
+
+`uv run python -m diff_mat_char.geometry_design.designs --ablation` ->
+`docs/figures/thrust4_ablation.json`. Fresh meshes, 5 at 2.5 mm, 3 at 1.8 mm; gain against
+the bar under its best trajectory; cost in minutes of optimization (for density designs
+the field, its starting field and the solid's repair).
+
+| design | variables | cost, min | 2.5 mm | inside | 1.8 mm | inside |
+|---|---|---|---|---|---|---|
+| bar, Thrust 1's trajectory | - | - | 28.433 +- 0.007 (-2.17) | yes | 28.426 +- 0.051 (-2.21) | yes |
+| bar, its best trajectory | - | 127 | 30.598 +- 0.003 | yes | 30.631 +- 0.001 | yes |
+| bar, reconstructed (control) | - | - | 30.533 +- 0.015 (-0.07) | yes | 30.509 +- 0.032 (-0.12) | yes |
+| spline sections, joint | 40 | 215 | 31.252 +- 0.007 (+0.65) | yes | 31.273 +- 0.013 (+0.64) | NO (stretch 1.511, 1 of 7) |
+| free-form deformation, joint | 288 | 226 | 31.463 +- 0.005 (+0.86) | yes | 31.531 +- 0.077 (+0.90) | yes |
+| neural SDF, joint (abandoned) | 2273 | 194 | 31.933 +- 0.033 (+1.33) | yes | 32.397 +- 0.413 | NO (stretch 2.0 to 2.4, Fy) |
+| topology solid, fixed trajectory | 2592 | 77 | 30.589 +- 0.040 (-0.01) | yes | 30.620 +- 0.063 (-0.01) | NO (stretch 1.574, 1 of 6) |
+| topology solid, joint | 2592 | 161 | 30.747 +- 0.036 (+0.15) | NO (2 of 5) | 30.851 +- 0.147 (+0.22) | NO (3 of 3) |
+| topology solid, joint, trajectory at 0.96 | 2592 | 161 | 30.387 +- 0.017 (-0.21) | NO (2 of 5) | 30.456 +- 0.060 (-0.18) | yes |
+
+**Which representation gives the most information per unit of complexity.** Spline
+sections: 40 variables for +0.64 joint (+0.37 as a shape). FFD: 288 for +0.90 (+0.37 as a
+shape); its extra 248 variables buy nothing for the shape alone and 0.21 to 0.26 jointly,
+plus margin on the stretch limit (1.46 to 1.47) that the sections design lacks, so FFD
+joint is the best validated design. Neural SDF: 2,273 weights buy +0.3 over both as a
+shape and nothing usable jointly. Density: 2,592 variables buy nothing as a solid.
+**Inside the noise:** sections against FFD as shapes (30.989 +- 0.012 / 30.992 +- 0.007);
+the fixed-trajectory topology solid against the bar (-0.01 with sd 0.04 to 0.06).
+Fixes made while producing the table: a topology solid's cost now includes its field and
+that field's start (`designs._field_seconds`); violation labels are deduplicated.
+
+**Step 11 so far.** README: no `PENDING` left; topology rows and paragraph, "Which
+representation earns its place", and three additions to "Still not established" (the
+density negative is for this formulation only; a few meshes do not certify a design on a
+pointwise limit). `animate.py` imports the Thrust 2 demo as `demo_thrust2`.
+Still owed: the tests read, the commit, the clean-checkout run of the demo, and the
+animation of the topology solid (the user's "Animate when finalized").
+- Tests before the commit (linbox03, GPU alone): demo, demo_thrust2, designs, topology,
+  solid, density: 33 passed, 1 failed (`test_the_ablation_table_reads_the_saved_comparison`:
+  my relabelling had dropped the violation's value, which the test requires). Fixed by
+  showing each kind of violation once with its largest value (`designs._worst`), the test
+  untouched; rerun of demo, demo_thrust2, designs, solid: 23 passed. Topology and density
+  (11) passed in the first run and were not changed after it.
+- This commit holds steps 8b, 9, 10 and the demo and README of step 11, because step 11's
+  check (a clean checkout) needs them pushed. Step 11 is NOT finished until that check runs.
