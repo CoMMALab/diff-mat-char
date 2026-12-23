@@ -1264,3 +1264,28 @@ animation of the topology solid (the user's "Animate when finalized").
   (11) passed in the first run and were not changed after it.
 - This commit holds steps 8b, 9, 10 and the demo and README of step 11, because step 11's
   check (a clean checkout) needs them pushed. Step 11 is NOT finished until that check runs.
+
+## Step 11: demo, README and the record (check run; see the rerun below)
+
+**The clean-checkout run (2026-12-23 02:25 to 03:35).** Fresh clone of
+`thrust4-representations` at `c09c67d` in the scratch folder, then exactly the README:
+`git submodule update --init`, `uv sync --extra cuda`, `uv run python -m
+diff_vbd.solver.newton_mk.build` (built 7 libraries), `uv run python -m
+diff_mat_char.geometry_design.demo`. Exit 0, 68 min (GPU shared with another user's job at
+100%), 9 designs x 2 fresh 2.5 mm meshes, wrote `runs/geometry_design_demo/
+geometry_design_demo.json`. Means (low to high), all six controls PASS unless said:
+bar T1 28.433 (28.426 to 28.441); bar best 30.606 (30.597 to 30.614); sections joint
+31.249, stretch FAIL on one mesh (1.502); FFD joint 31.457 (31.449 to 31.465); neural
+joint 31.951; reconstructed bar 30.522; density shape solid 30.573; density joint solid
+30.756 (30.714 to 30.797); density joint shrunk 30.364. Every mean is within its recorded
+scatter of `t4_comparison.json`.
+- **What the run showed wrong in the demo's claims, and the fix.** With the rule as
+  committed in `c09c67d`, "the density design's solid beats the bar (joint)" and "the joint
+  design beats the bar (neural)" printed PASS: both designs passed every control on these
+  two 2.5 mm meshes, though the comparison has them outside the stretch limit (5 of 8
+  meshes; all three 1.8 mm meshes). Rule changed: a design must also be inside every limit
+  on every mesh of the committed comparison, at both sizes, to win a claim; the summary
+  says "(outside a limit on record)". Tested without simulation; rerun in the clean
+  checkout on the designs concerned (below).
+- README: sections joint noted as over the stretch limit on one 2.5 mm mesh too (this
+  run); demo time stated as half an hour to an hour.

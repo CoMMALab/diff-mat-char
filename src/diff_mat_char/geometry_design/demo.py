@@ -16,7 +16,8 @@ For every design, PASS or FAIL per control, on every mesh:
 * ``safety``: the averaged stretch, and peel and shear on the bonded faces, inside their limits.
 
 Then the claims, each PASS or FAIL on this run's meshes. A design *beats* another here when it
-passes every control on every mesh and its lowest ``log det`` over its meshes clears the other's
+passes every control on every mesh, is inside every limit on every mesh of the committed
+comparison (both sizes), and its lowest ``log det`` over its meshes clears the other's
 highest by twice the mesh scatter on record for the two designs (the larger standard deviation
 over fresh meshes in ``assets/designs/t4_comparison.json`` at this mesh size).
 
@@ -27,7 +28,8 @@ and the neural SDF joint design fails the stretch control at 1.8 mm (``--edge-le
 
 Writes ``geometry_design_demo.json``. Needs a CUDA GPU with the newton_mk libraries built and
 the fTetWild binary (see the README). About 2 minutes per design and mesh at 2.5 mm, so about
-half an hour with the defaults; ``--meshes 1`` halves it but leaves the claims to single meshes.
+half an hour with the defaults (68 minutes on a GPU shared with another job); ``--meshes 1``
+halves it but leaves the claims to single meshes.
 """
 
 from __future__ import annotations
@@ -86,7 +88,8 @@ def run(meshes: int = 2, edge_length: float = 2.5, *, shape_only: bool = False, 
     """Every committed design on ``meshes`` fresh meshes of ``edge_length``."""
     options = designs.OPTIONS
     saved = designs.saved_designs()
-    record = json.loads(designs.COMPARISON.read_text()).get(f"{edge_length:g}", {}) if designs.COMPARISON.exists() else {}
+    comparison = json.loads(designs.COMPARISON.read_text()) if designs.COMPARISON.exists() else {}
+    record = comparison.get(f"{edge_length:g}", {})
     out = {"edge_length": edge_length, "meshes": meshes, "designs": {}}
     for name, label in ROWS:
         if name not in saved or (only and name not in only) or (name in SHAPE_ONLY and not shape_only and not only):
@@ -114,22 +117,30 @@ def run(meshes: int = 2, edge_length: float = 2.5, *, shape_only: bool = False, 
             "sd": float(values.std(ddof=1)) if meshes > 1 else None,
             "controls": {key: all(row["controls"][key] for row in rows) for key in CONTROLS},
             "recorded": None if found is None else {"mean": found["mean"], "sd": found["sd"], "meshes": len(found["meshes"]),
-                                                    "feasible": found["feasible"]}}
+                                                    "feasible": found["feasible"]},
+            # Whether the committed comparison has this design inside every limit on every mesh,
+            # at every mesh size it was run at (``None``: not in the comparison).
+            "recorded_inside": (all(rows[name]["feasible"] for rows in comparison.values() if name in rows)
+                                if any(name in rows for rows in comparison.values()) else None)}
     return out
 
 
 def beats(results: dict, name: str, other: str) -> bool | None:
     """Whether design ``name`` beats ``other`` on this run (``None`` if either was not run).
 
-    It must pass every control on every mesh, and its lowest ``log det`` must clear the other's
-    highest by twice the larger of the two designs' recorded mesh scatter (the standard deviation
-    over fresh meshes in the committed comparison at this size; zero where there is no record).
+    It must pass every control on every mesh of this run, be inside every limit on every mesh of
+    the committed comparison at every size (a design on a limit passes on some meshes and not
+    on others: two meshes here do not overrule eight there), and its lowest ``log det`` must
+    clear the other's highest by twice the larger of the two designs' recorded mesh scatter (the
+    standard deviation over fresh meshes in the committed comparison at this size; zero where
+    there is no record).
     """
     found = results["designs"]
     if name not in found or other not in found:
         return None
     scatter = max((found[n]["recorded"] or {}).get("sd") or 0.0 for n in (name, other))
-    return all(found[name]["controls"].values()) and found[name]["low"] - found[other]["high"] > 2.0 * scatter
+    inside = all(found[name]["controls"].values()) and found[name].get("recorded_inside") is not False
+    return inside and found[name]["low"] - found[other]["high"] > 2.0 * scatter
 
 
 def claims(results: dict) -> list[tuple[str, bool, str]]:
@@ -138,7 +149,9 @@ def claims(results: dict) -> list[tuple[str, bool, str]]:
 
     def numbers(*names):
         return "; ".join(f"{found[n]['label']} {found[n]['low']:.3f} to {found[n]['high']:.3f}"
-                         + ("" if all(found[n]["controls"].values()) else " (FAILS a control)") for n in names)
+                         + ("" if all(found[n]["controls"].values()) else " (FAILS a control)")
+                         + (" (outside a limit on record)" if found[n].get("recorded_inside") is False else "")
+                         for n in names)
 
     out = []
 

@@ -50,6 +50,11 @@ def test_a_design_beats_another_only_clear_of_its_meshes_and_inside_every_contro
     assert demo.beats(_results(close), "topology, shape", demo.BAR_BEST)
     assert not demo.beats(_results(close, scatter={"topology, shape": 0.04}), "topology, shape", demo.BAR_BEST)
     assert demo.beats(_results(close, scatter={"topology, shape": 0.04, "ffd, joint": 0.005}), "ffd, joint", demo.BAR_BEST)
+    # Two meshes that pass do not overrule a record that has the design outside a limit.
+    marked = _results(values)
+    marked["designs"]["ffd, joint"]["recorded_inside"] = False
+    assert not demo.beats(marked, "ffd, joint", demo.BAR_BEST)
+    assert "outside a limit on record" in demo.summarize(marked)
     verdicts = {claim: holds for claim, holds, _ in demo.claims(results)}
     assert verdicts["the joint design beats the bar under its best trajectory (ffd)"]
     assert not verdicts["the density design's solid beats the bar (shape)"]

@@ -172,7 +172,7 @@ over the bar under its best trajectory at 1.8 mm. Record:
 | Spline sections, shape only | 40 | 30.989 +- 0.012 | 31.004 +- 0.007 | +0.37 | yes |
 | Free-form deformation, shape only | 288 | 30.992 +- 0.007 | 31.006 +- 0.016 | +0.37 | yes |
 | Neural SDF, shape only | 2,273 | 31.299 +- 0.016 | 31.296 +- 0.014 | +0.66 | yes |
-| Spline sections, joint | 40 | 31.252 +- 0.007 | 31.273 +- 0.013 | +0.64 | marginal: stretch 1.511 on 1 of 7 meshes at 1.8 mm |
+| Spline sections, joint | 40 | 31.252 +- 0.007 | 31.273 +- 0.013 | +0.64 | marginal: stretch 1.511 on 1 of 7 meshes at 1.8 mm, 1.502 on 1 of 7 at 2.5 mm |
 | **Free-form deformation, joint** | 288 | **31.463 +- 0.005** | **31.531 +- 0.077** | **+0.90** | yes |
 | Neural SDF, joint | 2,273 | 31.933 +- 0.033 | 32.397 +- 0.413 | | **no**: stretch 2.0 to 2.4 at 1.8 mm |
 | Bar, reconstructed from its density field (control) | 0 | 30.533 +- 0.015 | 30.509 +- 0.032 | -0.12 | yes |
@@ -278,7 +278,7 @@ Needs what the experiment-design demonstration needs, plus the
 and put it at `~/.local/bin/fTetWild`, or point `DMC_FTETWILD` at it.
 
 ```bash
-uv run python -m diff_mat_char.geometry_design.demo                 # about half an hour
+uv run python -m diff_mat_char.geometry_design.demo                 # half an hour to an hour
 uv run python -m diff_mat_char.geometry_design.demo --all           # also the shape-only designs
 uv run python -m diff_mat_char.geometry_design.demo --edge-length 1.8   # the finer check; several times slower
 ```
@@ -288,11 +288,13 @@ The demonstration meshes every committed design afresh with quadratic tetrahedra
 each control: `volume` (the bar's to 0.5%), `mounts` (unchanged), `geometry` (one body, inside
 the envelope, no feature under 4 mm), `rig` (wrench, speed, acceleration), `stretch` (at most
 1.5) and `safety` (averaged stretch, peel, shear). It then prints PASS or FAIL for each claim
-above, where one design beats another only if it passes every control on every mesh and its
-lowest log det clears the other's highest by twice the mesh scatter on record for the two. It writes
+above, where one design beats another only if it passes every control on every mesh, is inside
+every limit on every mesh of the committed comparison, and its lowest log det clears the
+other's highest by twice the mesh scatter on record for the two. It writes
 `runs/geometry_design_demo/geometry_design_demo.json`. Expect FAIL where this section reports
-a failure: the density design against the bar, and at 1.8 mm the neural SDF joint design's
-stretch. Numbers move by a few hundredths between runs because the mesher is not reproducible.
+a failure: the density designs against the bar, the neural SDF and spline-section joint designs
+(outside the stretch limit on record), and at 1.8 mm the neural SDF joint design's stretch
+control. Numbers move by a few hundredths between runs because the mesher is not reproducible.
 
 The committed designs are in [`assets/designs`](assets/designs) (`t4_*`). To make them again
 (hours each on one RTX 4090; the table above took about a day):
