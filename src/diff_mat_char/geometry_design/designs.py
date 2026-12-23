@@ -158,6 +158,61 @@ def fine_repair(name: str, options: geometry.Options = OPTIONS, *, edge_length: 
     return codesign.ShapeDesign(shape.backend, shape.design, control), record
 
 
+TOPOLOGY_MODES = {"shape": "t4_topology", "joint": "t4_topology_joint"}
+
+
+def solid_path(mode: str) -> Path:
+    return DESIGNS / f"{TOPOLOGY_MODES[mode]}_solid.npz"
+
+
+def topology_solid(mode: str = "shape", options: geometry.Options = OPTIONS, *, edge_length: float = 1.8,
+                   log=print) -> dict:
+    """Reconstruct the solid of a saved density design and repair its trajectory on fine meshes.
+
+    The density design (``topology.py``) is a field; this is the design that counts: the solid at
+    the threshold that gives it the bar's volume, with the trajectory the field was optimized
+    under shrunk, if need be, until the solid is inside every hard limit on three fresh meshes of
+    ``edge_length``. Saved beside the field as ``..._solid.npz``.
+    """
+    from diff_mat_char.geometry_design import density, solid
+
+    source = DESIGNS / f"{TOPOLOGY_MODES[mode]}.npz"
+    saved = np.load(source)
+    field = json.loads(source.with_suffix(".json").read_text())
+    mesh = density.background(sdf.SDFConfig(), float(saved["spacing"]))
+    started = time.perf_counter()
+    built = solid.reconstruct(mesh, saved["rho"])
+    backend = solid.SolidBackend(built)
+    report = backend.report()
+    log(f"  solid of {source.name}: threshold {built.threshold:.4f}, volume {100 * built.volume_fraction:.2f}% of the bar's, "
+        f"{report.bodies} piece(s), thinnest feature {report.minimum_feature:.2f} mm"
+        + ("" if not report.violations(options.hard_limits) else f"  VIOLATES: {'; '.join(report.violations(options.hard_limits))}"))
+    fine = dataclasses.replace(options, validation_edge_length=edge_length)
+    record = {"mode": mode, "variables": built.variables, "threshold": built.threshold,
+              "geometry": dataclasses.asdict(report), "geometry_violations": report.violations(options.hard_limits),
+              "log_det_density_model": field["log_det_density_model"], "grey_fraction": field["grey_fraction"],
+              "field_seconds": field["history"][-1]["seconds"] if field.get("history") else None}
+    try:
+        control, found, shrinks = repair(backend, backend.bar(), np.asarray(field["control"]), fine, attempts=12, log=log)
+        record.update(repaired_at=edge_length, shrinks=shrinks, scale=0.98 ** shrinks, validation=found.record())
+    except RuntimeError as error:  # the solid breaks a limit at every scale tried: that is the result
+        control = np.asarray(field["control"])
+        record.update(repaired_at=edge_length, repair_failed=str(error))
+    record["seconds"] = time.perf_counter() - started
+    solid.save(solid_path(mode), built, control, record)
+    return record
+
+
+def bar_solid() -> "codesign.ShapeDesign":
+    """A control for the reconstruction: the bar's own density field put through it, under the
+    bar's best trajectory. What it reads beside the bar says what reconstructing costs."""
+    from diff_mat_char.geometry_design import density, solid
+
+    mesh = density.background(sdf.SDFConfig(), 5.0)
+    return codesign.ShapeDesign(solid.SolidBackend(solid.reconstruct(mesh, density.bar_density(mesh))), np.zeros(0),
+                                load_bar_trajectory())
+
+
 def saved_designs() -> dict[str, codesign.ShapeDesign]:
     """Every design this script has saved, and the bar under Thrust 1's and its own best trajectory."""
     config = sdf.SDFConfig()
@@ -169,6 +224,14 @@ def saved_designs() -> dict[str, codesign.ShapeDesign]:
         for mode in ("shape", "joint", "joint_fine"):
             if design_path(name, mode).exists():
                 out[f"{name}, {mode}"] = codesign.load_shape(design_path(name, mode), config)
+    if any(solid_path(mode).exists() for mode in TOPOLOGY_MODES):
+        from diff_mat_char.geometry_design import solid
+
+        out["bar, reconstructed (control)"] = bar_solid()
+        for mode in TOPOLOGY_MODES:
+            if solid_path(mode).exists():
+                built, control = solid.load(solid_path(mode), config)
+                out[f"topology, {mode}"] = codesign.ShapeDesign(solid.SolidBackend(built), np.zeros(0), control)
     return out
 
 
@@ -198,6 +261,72 @@ def table(record: dict) -> str:
     return "\n".join(lines)
 
 
+ABLATION = Path("docs/figures/thrust4_ablation.json")
+
+#: The ablation's rows: the label in the table, the design's name in the comparison, and the file
+#: that holds its optimization record (for the cost).
+ABLATION_ROWS = (
+    ("bar, Thrust 1's trajectory", "bar, Thrust 1 trajectory", None),
+    ("bar, its best trajectory", "bar, its best trajectory", "t4_bar_trajectory.json"),
+    ("bar, reconstructed (control)", "bar, reconstructed (control)", None),
+    ("spline sections, joint", "sections, joint", "t4_sections_joint.json"),
+    ("free-form deformation, joint", "ffd, joint", "t4_ffd_joint.json"),
+    ("neural SDF, joint (abandoned)", "neural, joint", "t4_neural_joint.json"),
+    ("topology solid, fixed trajectory", "topology, shape", "t4_topology_solid.json"),
+    ("topology solid, joint", "topology, joint", "t4_topology_joint_solid.json"),
+)
+
+
+def ablation(record: dict | None = None) -> dict:
+    """The ablation table from the saved comparison: one row per design that was compared, at both
+    mesh sizes, with its design-variable count and what its optimization cost."""
+    record = json.loads(COMPARISON.read_text()) if record is None else record
+    sizes = list(record)
+    reference = {size: record[size].get("bar, its best trajectory", {}).get("mean") for size in sizes}
+    rows = []
+    for label, name, source in ABLATION_ROWS:
+        if not any(name in record[size] for size in sizes):
+            continue
+        row = {"design": label, "variables": None, "minutes": None, "sizes": {}}
+        if source is not None and (DESIGNS / source).exists():
+            saved = json.loads((DESIGNS / source).read_text())
+            seconds = saved.get("seconds") or 0.0
+            # A reconstructed solid's cost is the field's optimization plus its own repair.
+            seconds += saved.get("field_seconds") or 0.0
+            row["minutes"] = seconds / 60.0 if seconds else None
+        for size in sizes:
+            found = record[size].get(name)
+            if found is None:
+                continue
+            row["variables"] = found.get("variables", row["variables"])
+            row["sizes"][size] = {
+                "mean": found["mean"], "sd": found["sd"], "meshes": len(found["meshes"]), "feasible": found["feasible"],
+                "gain": None if reference[size] is None else found["mean"] - reference[size],
+                "violations": sorted({v.split(",")[0].split(" at ")[0] for mesh in found["meshes"] for v in mesh["violations"]}),
+            }
+        rows.append(row)
+    return {"sizes": sizes, "reference": "bar, its best trajectory", "rows": rows}
+
+
+def ablation_table(result: dict) -> str:
+    sizes = result["sizes"]
+    head = "| design | variables | cost, min | " + " | ".join(f"{size} mm: log det (gain) | inside every limit" for size in sizes) + " |"
+    lines = [head, "|" + "---|" * (3 + 2 * len(sizes))]
+    for row in result["rows"]:
+        cells = [row["design"], "-" if not row["variables"] else str(row["variables"]),
+                 "-" if row["minutes"] is None else f"{row['minutes']:.0f}"]
+        for size in sizes:
+            found = row["sizes"].get(size)
+            if found is None:
+                cells += ["-", "-"]
+                continue
+            gain = "" if found["gain"] is None else f" ({found['gain']:+.2f})"
+            cells.append(f"{found['mean']:.3f} +- {found['sd']:.3f}{gain}")
+            cells.append("yes" if found["feasible"] else "NO: " + "; ".join(found["violations"]))
+        lines.append("| " + " | ".join(cells) + " |")
+    return "\n".join(lines)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--bar-trajectory", action="store_true", help="find the bar's best trajectory and save it")
@@ -210,8 +339,22 @@ def main() -> None:
     parser.add_argument("--geometry-evaluations", type=int, default=30)
     parser.add_argument("--compare", action="store_true", help="assess every saved design on fresh meshes")
     parser.add_argument("--table", action="store_true", help="print the saved comparison and stop")
+    parser.add_argument("--topology-solid", choices=sorted(TOPOLOGY_MODES),
+                        help="reconstruct the solid of a saved density design and repair its trajectory at 1.8 mm")
+    parser.add_argument("--ablation", action="store_true", help="write and print the ablation table from the comparison")
     args = parser.parse_args()
-    if args.table:
+    if args.ablation:
+        result = ablation()
+        ABLATION.write_text(json.dumps(result, indent=1))
+        print(ablation_table(result))
+    elif args.topology_solid:
+        record = topology_solid(args.topology_solid)
+        print(f"wrote {solid_path(args.topology_solid)}: "
+              + (f"log det {record['validation']['mean']:.3f} (sd {record['validation']['sd']:.3f}) at "
+                 f"{record['repaired_at']:g} mm, scale {record['scale']:.3f}" if "validation" in record
+                 else f"NOT inside the limits: {record['repair_failed']}")
+              + f"; the density model read {record['log_det_density_model']:.3f}")
+    elif args.table:
         print(table(json.loads(COMPARISON.read_text())))
     elif args.compare:
         print(table(compare()))

@@ -1080,3 +1080,71 @@ whose pattern matched nothing and shared the GPU for a few seconds; killed by PI
   codesign.py`, `..._solid.py`, `..._density.py` together 21 passed in 35 min (the GPU still
   shared with another user's jobs). So the suite stands at 307 passed + these, the 9 known
   errors and the known legacy `test_gpu.py` failure. Step 7 committed on that.
+
+**Step 9, the solid of the 8a field with the reworked reconstruction (linbox03,
+`~/t4logs/solid_shape.log`).** Threshold 0.470, volume 99.96% of the bar's, one piece,
+thinnest feature at least 8 mm. On three fresh 1.8 mm meshes under the trajectory the
+field was optimized under: 30.710 +- 0.042, one mesh with stretch 1.543 (over the limit);
+with the trajectory shrunk to 0.980: **30.581 +- 0.029, inside every limit**
+(`t4_topology_solid.npz`, on linbox03 until copied back). The density model read 31.341.
+The fresh-mesh comparison with the reconstructed bar as control is running
+(`~/t4logs/compare3.log`); its first control rows at 2.5 mm read 30.52, against 30.60 for
+the conforming bar: the reconstruction itself costs about 0.08.
+
+**Step 8b written and started (2026-12-22 22:10, locally, `runs/t4logs/topology_joint.log`,
+PID 1027344).** `topology.joint` / `--joint`: from the 8a field and its trajectory, two
+rounds of (trajectory by COBYQA on the density model of the field, 60 trajectories;
+then the field under the new trajectory through beta = 16, 32). The trajectory problem
+(`DensityTrajectoryProblem`) reads the wrench, speed, acceleration and the stretch of the
+full designable elements against the same targets as the field's merit; the bonded-face
+measures are left to the solid. Smoke test: it reproduces 8a's density-model log det
+(31.340735724211 against 31.340735724231) and three more trajectories found 31.3417.
+Writes `assets/designs/t4_topology_joint.npz`; then `designs --topology-solid joint`.
+- `tests/test_geometry_design_topology.py`: two CPU tests pass; the CUDA test compares the
+  two halves' scores and has NO tolerance yet (`TOLERANCE` undefined on purpose): run it
+  once the GPU is free, read the printed differences, then set it.
+
+**Step 11, README drafted ahead (uncommitted, at the user's request while the runs finish).**
+`README.md`'s co-design section is replaced by "Information-optimal specimen design":
+backends table, the rules every number obeys, the results table, what was shown with the
+controls survived, what failed, what is not established, how to run. Five places are marked
+`PENDING` (grep for it): the three topology/control rows, the topology paragraph, and the
+demo command. The demo itself (`geometry_design/demo.py`) is NOT yet rewritten.
+
+**Step 9, the fixed-trajectory design: the result (2026-12-22 23:37; record
+`assets/designs/t4_comparison.json`, solid `assets/designs/t4_topology_solid.npz`, both
+copied back from linbox03).** Fresh meshes, 5 at 2.5 mm and 3 at 1.8 mm, trajectory at
+scale 0.980:
+
+| | 2.5 mm | 1.8 mm |
+|---|---|---|
+| bar, conforming, its best trajectory | 30.598 +- 0.003 | 30.631 +- 0.001 |
+| bar, reconstructed from its density field (control), same trajectory | 30.533 +- 0.015 | 30.509 +- 0.032 |
+| topology solid (8a field), trajectory at 0.980 | 30.589 +- 0.040 | 30.620 +- 0.063, stretch 1.574 on 1 of 3 |
+| the 8a field in the density model (NOT a performance) | 31.341 | |
+
+- **The gain disappears.** Density model 31.341; the solid 30.59 / 30.62: a gap of 0.72 to
+  0.75. Against the conforming bar the solid is -0.01 at both sizes (inside the noise);
+  against its own control (the bar put through the same reconstruction) +0.06 / +0.11,
+  one to two standard deviations.
+- **The solid is marginal on the stretch limit.** The repair found scale 0.980 inside every
+  limit on three 1.8 mm meshes; on three more fresh ones, one reads 1.574. So of six
+  1.8 mm meshes at that scale one is outside. Not repaired further: a smaller trajectory
+  only lowers a number that is already no better than the bar.
+- **The reconstruction costs 0.07 / 0.12 by itself** (control against conforming bar): the
+  reconstructed bar's faces sit 0.11 mm out and its edges are rounded by the 1.5 mm
+  smoothing. Any density design has to beat that before it shows.
+- The abandoned neural repair's saved design (`neural, joint_fine`): 30.520 / 30.514,
+  stretch 1.523 on one 1.8 mm mesh. Recorded only.
+- `designs --ablation` now has the "topology solid, fixed trajectory" row
+  (`docs/figures/thrust4_ablation.json`).
+- `tests/test_geometry_design_topology.py`'s CUDA test: differences measured first
+  (log det 1.6e-11 and 6.0e-11 on two runs; wrench use 9e-13; stretch use 3e-12), then
+  the tolerance set to 1e-8.
+- Step 8b round 1 (local): density-model log det 31.341 -> 31.861 after the first
+  trajectory phase and field stages. At beta = 32 design moves of 0.003 to 0.01 changed
+  the density-model log det by 0.2 to 0.4 (elements flipping through the projection), so
+  the density model is close to discontinuous there; its solid decides.
+- Tests before the commit (linbox03, GPU alone): `test_geometry_design_topology.py`,
+  `..._solid.py`, `..._density.py`, `..._designs.py`: 23 passed in 2 min 18 s. The full
+  suite was read at step 7 and nothing outside these modules changed since.

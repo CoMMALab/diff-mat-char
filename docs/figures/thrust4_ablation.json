@@ -1,0 +1,179 @@
+{
+ "sizes": [
+  "2.5",
+  "1.8"
+ ],
+ "reference": "bar, its best trajectory",
+ "rows": [
+  {
+   "design": "bar, Thrust 1's trajectory",
+   "variables": 0,
+   "minutes": null,
+   "sizes": {
+    "2.5": {
+     "mean": 28.432778345700353,
+     "sd": 0.006987788863459079,
+     "meshes": 5,
+     "feasible": true,
+     "gain": -2.165682146927555,
+     "violations": []
+    },
+    "1.8": {
+     "mean": 28.426280184094725,
+     "sd": 0.050831245904155116,
+     "meshes": 3,
+     "feasible": true,
+     "gain": -2.205197381401568,
+     "violations": []
+    }
+   }
+  },
+  {
+   "design": "bar, its best trajectory",
+   "variables": 0,
+   "minutes": 127.46832697918337,
+   "sizes": {
+    "2.5": {
+     "mean": 30.598460492627908,
+     "sd": 0.00282199198782997,
+     "meshes": 5,
+     "feasible": true,
+     "gain": 0.0,
+     "violations": []
+    },
+    "1.8": {
+     "mean": 30.631477565496294,
+     "sd": 0.0014204061800223693,
+     "meshes": 3,
+     "feasible": true,
+     "gain": 0.0,
+     "violations": []
+    }
+   }
+  },
+  {
+   "design": "bar, reconstructed (control)",
+   "variables": 0,
+   "minutes": null,
+   "sizes": {
+    "2.5": {
+     "mean": 30.532937017386264,
+     "sd": 0.015056620975176465,
+     "meshes": 5,
+     "feasible": true,
+     "gain": -0.06552347524164404,
+     "violations": []
+    },
+    "1.8": {
+     "mean": 30.509440688779893,
+     "sd": 0.03169065525654058,
+     "meshes": 3,
+     "feasible": true,
+     "gain": -0.1220368767164004,
+     "violations": []
+    }
+   }
+  },
+  {
+   "design": "spline sections, joint",
+   "variables": 40,
+   "minutes": 215.48252919323326,
+   "sizes": {
+    "2.5": {
+     "mean": 31.252256897753124,
+     "sd": 0.006958613466838693,
+     "meshes": 5,
+     "feasible": true,
+     "gain": 0.6537964051252168,
+     "violations": []
+    },
+    "1.8": {
+     "mean": 31.272535966649453,
+     "sd": 0.013300638584572566,
+     "meshes": 3,
+     "feasible": false,
+     "gain": 0.6410584011531597,
+     "violations": [
+      "largest principal stretch 1.511"
+     ]
+    }
+   }
+  },
+  {
+   "design": "free-form deformation, joint",
+   "variables": 288,
+   "minutes": 225.93650450238346,
+   "sizes": {
+    "2.5": {
+     "mean": 31.462927367538885,
+     "sd": 0.004734453756098362,
+     "meshes": 5,
+     "feasible": true,
+     "gain": 0.8644668749109776,
+     "violations": []
+    },
+    "1.8": {
+     "mean": 31.530514802633036,
+     "sd": 0.07681581826683312,
+     "meshes": 3,
+     "feasible": true,
+     "gain": 0.8990372371367421,
+     "violations": []
+    }
+   }
+  },
+  {
+   "design": "neural SDF, joint (abandoned)",
+   "variables": 2273,
+   "minutes": 193.6199299798153,
+   "sizes": {
+    "2.5": {
+     "mean": 31.93266172490769,
+     "sd": 0.03304979017409785,
+     "meshes": 5,
+     "feasible": true,
+     "gain": 1.3342012322797814,
+     "violations": []
+    },
+    "1.8": {
+     "mean": 32.39672088730039,
+     "sd": 0.41307095909861063,
+     "meshes": 3,
+     "feasible": false,
+     "gain": 1.7652433218040962,
+     "violations": [
+      "Fy",
+      "largest principal stretch 2.030",
+      "largest principal stretch 2.218",
+      "largest principal stretch 2.376"
+     ]
+    }
+   }
+  },
+  {
+   "design": "topology solid, fixed trajectory",
+   "variables": 2592,
+   "minutes": 76.53952489938432,
+   "sizes": {
+    "2.5": {
+     "mean": 30.588850052867077,
+     "sd": 0.04049137686175162,
+     "meshes": 5,
+     "feasible": true,
+     "gain": -0.009610439760830758,
+     "violations": []
+    },
+    "1.8": {
+     "mean": 30.619902681085776,
+     "sd": 0.0628332604344842,
+     "meshes": 3,
+     "feasible": false,
+     "gain": -0.011574884410517683,
+     "violations": [
+      "largest principal stretch 1.574"
+     ]
+    }
+   }
+  }
+ ]
+}
