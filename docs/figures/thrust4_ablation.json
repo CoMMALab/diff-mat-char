@@ -23,7 +23,7 @@
      "sd": 0.050831245904155116,
      "meshes": 3,
      "feasible": true,
-     "gain": -2.205197381401568,
+     "gain": -2.201644568545987,
      "violations": []
     }
    }
@@ -42,9 +42,9 @@
      "violations": []
     },
     "1.8": {
-     "mean": 30.631477565496294,
-     "sd": 0.0014204061800223693,
-     "meshes": 3,
+     "mean": 30.627924752640713,
+     "sd": 0.004196413950889097,
+     "meshes": 6,
      "feasible": true,
      "gain": 0.0,
      "violations": []
@@ -69,7 +69,7 @@
      "sd": 0.03169065525654058,
      "meshes": 3,
      "feasible": true,
-     "gain": -0.1220368767164004,
+     "gain": -0.11848406386081933,
      "violations": []
     }
    }
@@ -92,7 +92,7 @@
      "sd": 0.013300638584572566,
      "meshes": 3,
      "feasible": false,
-     "gain": 0.6410584011531597,
+     "gain": 0.6446112140087408,
      "violations": [
       "largest principal stretch 1.511"
      ]
@@ -113,11 +113,11 @@
      "violations": []
     },
     "1.8": {
-     "mean": 31.530514802633036,
-     "sd": 0.07681581826683312,
-     "meshes": 3,
+     "mean": 31.51903625591268,
+     "sd": 0.05552777301710078,
+     "meshes": 6,
      "feasible": true,
-     "gain": 0.8990372371367421,
+     "gain": 0.8911115032719685,
      "violations": []
     }
    }
@@ -140,7 +140,7 @@
      "sd": 0.41307095909861063,
      "meshes": 3,
      "feasible": false,
-     "gain": 1.7652433218040962,
+     "gain": 1.7687961346596772,
      "violations": [
       "Fy 104.4",
       "largest principal stretch 2.376"
@@ -166,7 +166,7 @@
      "sd": 0.0628332604344842,
      "meshes": 3,
      "feasible": false,
-     "gain": -0.011574884410517683,
+     "gain": -0.008022071554936616,
      "violations": [
       "largest principal stretch 1.574"
      ]
@@ -193,7 +193,7 @@
      "sd": 0.14715394436251042,
      "meshes": 3,
      "feasible": false,
-     "gain": 0.21928933129937178,
+     "gain": 0.22284214415495285,
      "violations": [
       "largest principal stretch 1.598"
      ]
@@ -220,7 +220,7 @@
      "sd": 0.060463752794562065,
      "meshes": 3,
      "feasible": true,
-     "gain": -0.17506767875407192,
+     "gain": -0.17151486589849085,
      "violations": []
     }
    }

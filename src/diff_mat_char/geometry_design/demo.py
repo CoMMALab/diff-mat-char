@@ -47,6 +47,9 @@ from diff_mat_char.geometry_design import optimize_geometry as geometry
 
 DEFAULT_OUT = Path("runs") / "geometry_design_demo"
 
+#: The primary candidate's measured manufacturability controls, written by ``manufacture.py``.
+PRIMARY_REPORT = designs.DESIGNS / "primary_candidate.report.json"
+
 BAR_T1, BAR_BEST, CONTROL = "bar, Thrust 1 trajectory", "bar, its best trajectory", "bar, reconstructed (control)"
 
 #: The designs the demonstration runs, as ``designs.saved_designs`` names them, and what to call
@@ -58,7 +61,7 @@ ROWS = (
     ("ffd, shape", "free-form deformation, shape only"),
     ("neural, shape", "neural SDF, shape only"),
     ("sections, joint", "spline sections, joint"),
-    ("ffd, joint", "free-form deformation, joint"),
+    ("ffd, joint", "free-form deformation, joint (primary candidate)"),
     ("neural, joint", "neural SDF, joint (abandoned)"),
     (CONTROL, "bar, reconstructed from its density field (control)"),
     ("topology, shape", "density, shape only, as a solid"),
@@ -173,6 +176,28 @@ def claims(results: dict) -> list[tuple[str, bool, str]]:
     return out
 
 
+def primary(results: dict) -> list[str]:
+    """The primary geometry-design candidate (``designs.PRIMARY``): its verdict on this run
+    against the bar under its best trajectory, and its manufacturability controls as exported
+    with its surface (``manufacture.py``; no simulation)."""
+    name, found = designs.PRIMARY, results["designs"]
+    if name not in found:
+        return []
+    holds = beats(results, name, BAR_BEST)
+    lines = [f"Primary candidate: {found[name]['label']}, {found[name]['variables']} variables: "
+             + ("not compared with the bar on this run" if holds is None
+                else f"{'PASS' if holds else 'FAIL'} against the bar under its best trajectory "
+                     f"({found[name]['low'] - found[BAR_BEST]['high']:+.3f} from its lowest to the bar's highest)")]
+    report = PRIMARY_REPORT
+    if report.exists():
+        saved = json.loads(report.read_text())
+        lines.append(f"  manufacturability ({report.name}): "
+                     + ("every control PASS" if saved["inside_every_control"] else "a control FAILS"))
+        lines += [f"    {key}: {row['value']:.4g} ({row['limit']}) {'PASS' if row['inside'] else 'FAIL'}"
+                  for key, row in saved["controls"].items()]
+    return lines + [""]
+
+
 def summarize(results: dict) -> str:
     lines = [f"Fresh quadratic meshes of {results['edge_length']:g} mm, {results['meshes']} per design. log det: mean (low to high); "
              "then the controls; then the committed record at this size.", ""]
@@ -184,6 +209,7 @@ def summarize(results: dict) -> str:
             + ("" if recorded is None else f"   record {recorded['mean']:.3f} +- {recorded['sd']:.3f} over {recorded['meshes']}"
                + ("" if recorded["feasible"] else ", outside a limit")))
     lines.append("")
+    lines.extend(primary(results))
     for claim, holds, numbers in claims(results):
         lines.append(f"{'PASS' if holds else 'FAIL'}  {claim}: {numbers}")
     return "\n".join(lines)

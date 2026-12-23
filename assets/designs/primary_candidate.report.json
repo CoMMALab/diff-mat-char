@@ -1,0 +1,61 @@
+{
+ "backend": "free-form deformation",
+ "variables": 288,
+ "surface_spacing": 0.5,
+ "surface_triangles": 57600,
+ "controls": {
+  "thinnest wall, mm": {
+   "value": 19.280497193557228,
+   "limit": ">= 4",
+   "inside": true
+  },
+  "largest control displacement, mm": {
+   "value": 5.404921269157895,
+   "limit": "<= 6",
+   "inside": true
+  },
+  "largest displacement gradient": {
+   "value": 0.38329532645574016,
+   "limit": "<= 0.5",
+   "inside": true
+  },
+  "largest surface displacement, mm": {
+   "value": 2.5916132929108415,
+   "limit": "reported",
+   "inside": true
+  },
+  "clearance to the envelope, mm": {
+   "value": 2.9459704510812195,
+   "limit": ">= 0",
+   "inside": true
+  },
+  "volume, fraction of the bar's (backend integral)": {
+   "value": 1.0000001991661391,
+   "limit": "within 0.5% of 1",
+   "inside": true
+  },
+  "volume, fraction of the bar's (enclosed by the exported surface)": {
+   "value": 1.000005124111276,
+   "limit": "within 0.5% of 1",
+   "inside": true
+  },
+  "largest motion of a mounting-zone surface point, mm": {
+   "value": 0.0,
+   "limit": "0",
+   "inside": true
+  },
+  "smallest determinant of the map": {
+   "value": 0.7347752393887437,
+   "limit": "> 0 (one body, no fold)",
+   "inside": true
+  },
+  "open edges of the exported surface": {
+   "value": 0.0,
+   "limit": "0 (closed)",
+   "inside": true
+  }
+ },
+ "inside_every_control": true,
+ "volume_read_back_from_stl": 1.000005124350815,
+ "design": "ffd, joint"
+}

@@ -47,8 +47,16 @@ OPTIONS = geometry.Options(edge_length=5.0, quadratic=True, equal_volume=True, v
                            validation_edge_length=2.5, validation_every=3)
 
 
-def design_path(backend: str, mode: str) -> Path:
-    return DESIGNS / f"t4_{backend}_{mode}.npz"
+#: How the Thrust 5 designs are optimized: the same, with the shape phase steered by the gradient
+#: of the safety measures (``optimize_geometry.Options.safety_gradient``). Saved as ``t5_...``.
+STEERED = dataclasses.replace(OPTIONS, safety_gradient=True)
+#: Modes of the steered designs: the shape under the bar's best trajectory from the bar, the
+#: joint design from the bar, and the joint design continued from the primary candidate.
+STEERED_MODES = ("shape", "joint", "joint_continued")
+
+
+def design_path(backend: str, mode: str, tag: str = "t4") -> Path:
+    return DESIGNS / f"{tag}_{backend}_{mode}.npz"
 
 
 def repair(backend, design, control, options: geometry.Options = OPTIONS, *, shrink: float = 0.98,
@@ -88,7 +96,7 @@ def load_bar_trajectory() -> np.ndarray:
     return np.asarray(json.loads(BAR_TRAJECTORY.read_text())["control"])
 
 
-def shape_design(name: str, options: geometry.Options = OPTIONS, *, evaluations: int = 40, log=print):
+def shape_design(name: str, options: geometry.Options = OPTIONS, *, evaluations: int = 40, log=print, tag: str = "t4"):
     """The shape of backend ``name`` under the bar's best trajectory. ``(ShapeDesign, record)``.
 
     Every retained design is saved beside the final file (``..._partial.npz``), and a run that
@@ -96,7 +104,7 @@ def shape_design(name: str, options: geometry.Options = OPTIONS, *, evaluations:
     """
     backend = BACKENDS[name](sdf.SDFConfig())
     control = load_bar_trajectory()
-    partial = design_path(name, "shape").with_name(f"t4_{name}_shape_partial.npz")
+    partial = design_path(name, "shape", tag).with_name(f"{tag}_{name}_shape_partial.npz")
     start, earlier = backend.bar(), []
     if partial.exists():
         start = codesign.load_shape(partial, backend.frame).design
@@ -116,7 +124,7 @@ def shape_design(name: str, options: geometry.Options = OPTIONS, *, evaluations:
 
 
 def joint_design(name: str, options: geometry.Options = OPTIONS, *, rounds: int = 1, trajectory_evaluations: int = 100,
-                 geometry_evaluations: int = 30, log=print, checkpoint=None):
+                 geometry_evaluations: int = 30, log=print, checkpoint=None, tag: str = "t4"):
     """The shape and trajectory of backend ``name`` designed together.
 
     Starts from that backend's shape design under the bar's best trajectory if it has been
@@ -126,16 +134,32 @@ def joint_design(name: str, options: geometry.Options = OPTIONS, *, rounds: int 
     """
     backend = BACKENDS[name](sdf.SDFConfig())
     start = codesign.ShapeDesign(backend, backend.bar(), load_bar_trajectory())
-    if design_path(name, "shape").exists():
-        start = codesign.load_shape(design_path(name, "shape"), backend.frame)
+    if design_path(name, "shape", tag).exists():
+        start = codesign.load_shape(design_path(name, "shape", tag), backend.frame)
         start = codesign.ShapeDesign(backend, start.design, start.control)
     started = time.perf_counter()
     shape, phases = codesign.codesign_shape(start, options, rounds=rounds, trajectory_evaluations=trajectory_evaluations,
                                             geometry_evaluations=geometry_evaluations, log=log, checkpoint=checkpoint)
     control, found, shrinks = repair(backend, shape.design, shape.control, options, log=log)
-    record = {"mode": "joint", "variables": backend.size, "started_from_shape_design": design_path(name, "shape").exists(),
+    record = {"mode": "joint", "variables": backend.size, "started_from_shape_design": design_path(name, "shape", tag).exists(),
               "phases": phases, "shrinks": shrinks, "validation": found.record(), "seconds": time.perf_counter() - started}
     return codesign.ShapeDesign(backend, shape.design, control), record
+
+
+def continued_design(options: geometry.Options = STEERED, *, trajectory_evaluations: int = 100,
+                     geometry_evaluations: int = 30, log=print, checkpoint=None):
+    """The primary candidate continued: a geometry phase from its shape under its own trajectory,
+    then a trajectory phase, repaired on validation meshes. ``(ShapeDesign, record)``."""
+    backend_name, mode = (part.strip() for part in PRIMARY.split(","))
+    start = codesign.load_shape(design_path(backend_name, mode), sdf.SDFConfig())
+    started = time.perf_counter()
+    shape, phases = codesign.codesign_shape(start, options, rounds=1, trajectory_evaluations=trajectory_evaluations,
+                                            geometry_evaluations=geometry_evaluations, geometry_first=True, log=log,
+                                            checkpoint=checkpoint)
+    control, found, shrinks = repair(shape.backend, shape.design, shape.control, options, log=log)
+    record = {"mode": "joint_continued", "variables": shape.backend.size, "continued_from": PRIMARY, "phases": phases,
+              "shrinks": shrinks, "validation": found.record(), "seconds": time.perf_counter() - started}
+    return codesign.ShapeDesign(shape.backend, shape.design, control), record
 
 
 def fine_repair(name: str, options: geometry.Options = OPTIONS, *, edge_length: float = 1.8, shrink: float = 0.98,
@@ -240,6 +264,10 @@ def saved_designs() -> dict[str, codesign.ShapeDesign]:
         for mode in ("shape", "joint", "joint_fine"):
             if design_path(name, mode).exists():
                 out[f"{name}, {mode}"] = codesign.load_shape(design_path(name, mode), config)
+    for name in BACKENDS:
+        for mode in STEERED_MODES:
+            if design_path(name, mode, "t5").exists():
+                out[f"{name}, {mode}, steered"] = codesign.load_shape(design_path(name, mode, "t5"), config)
     if any(solid_path(mode).exists() for mode in TOPOLOGY_MODES):
         from diff_mat_char.geometry_design import solid
 
@@ -262,6 +290,38 @@ def compare(options: geometry.Options = OPTIONS, sizes=((2.5, 5), (1.8, 3)), log
                 continue
             done[name] = codesign.compare_shapes({name: shape}, options, edge_length=size, repeats=repeats, log=log)[name]
             done[name]["variables"] = int(shape.backend.size) if "bar" not in name else 0
+            COMPARISON.write_text(json.dumps(record, indent=1))
+    return record
+
+
+#: The primary geometry-design candidate, by its name in the comparison, and the design it is
+#: measured against. Later designs are compared with it by name.
+PRIMARY = "ffd, joint"
+REFERENCE = "bar, its best trajectory"
+
+
+def summarize(rows: list[dict]) -> dict:
+    """Mean, scatter and feasibility of a list of per-mesh rows, as ``compare_shapes`` gives them."""
+    values = np.array([row["log_det"] for row in rows])
+    return {"meshes": rows, "mean": float(values.mean()),
+            "sd": float(values.std(ddof=1)) if len(rows) > 1 else float("nan"),
+            "low": float(values.min()), "high": float(values.max()),
+            "feasible": all(not row["violations"] for row in rows)}
+
+
+def extend(names=(PRIMARY, REFERENCE), size: float = 1.8, meshes: int = 6, options: geometry.Options = OPTIONS,
+           log=print) -> dict:
+    """Add fresh meshes of ``size`` to the saved comparison until each design in ``names`` has
+    ``meshes`` of them. Earlier meshes are kept: the row's mean and scatter are over all."""
+    record = json.loads(COMPARISON.read_text())
+    shapes = saved_designs()
+    done = record.setdefault(f"{size:g}", {})
+    for name in names:
+        while len(done.get(name, {}).get("meshes", [])) < meshes:
+            earlier = done.get(name, {})
+            new = codesign.compare_shapes({name: shapes[name]}, options, edge_length=size, repeats=1, log=log)[name]
+            done[name] = {**earlier, **summarize(earlier.get("meshes", []) + new["meshes"])}
+            done[name].setdefault("variables", int(shapes[name].backend.size) if "bar" not in name else 0)
             COMPARISON.write_text(json.dumps(record, indent=1))
     return record
 
@@ -360,13 +420,20 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--bar-trajectory", action="store_true", help="find the bar's best trajectory and save it")
     parser.add_argument("--backend", choices=sorted(BACKENDS))
-    parser.add_argument("--mode", choices=("shape", "joint", "joint_fine"), default="shape",
-                        help="joint_fine: the saved joint design, its trajectory repaired on 1.8 mm meshes")
+    parser.add_argument("--mode", choices=("shape", "joint", "joint_fine", "joint_continued"), default="shape",
+                        help="joint_fine: the saved joint design, its trajectory repaired on 1.8 mm meshes; "
+                             "joint_continued (with --steered): the primary candidate continued")
+    parser.add_argument("--steered", action="store_true",
+                        help="steer the shape phase by the gradient of the safety measures; saved as t5_...")
+    parser.add_argument("--names", nargs="*", help="designs for --extend, as the comparison names them")
     parser.add_argument("--evaluations", type=int, default=40, help="shape evaluations (shape mode)")
     parser.add_argument("--rounds", type=int, default=1)
     parser.add_argument("--trajectory-evaluations", type=int, default=100)
     parser.add_argument("--geometry-evaluations", type=int, default=30)
     parser.add_argument("--compare", action="store_true", help="assess every saved design on fresh meshes")
+    parser.add_argument("--extend", type=int, metavar="MESHES",
+                        help="add fresh meshes to the comparison until the primary candidate and the bar have this many")
+    parser.add_argument("--size", type=float, default=1.8, help="mesh size for --extend, mm")
     parser.add_argument("--table", action="store_true", help="print the saved comparison and stop")
     parser.add_argument("--topology-solid", choices=sorted(TOPOLOGY_MODES),
                         help="reconstruct the solid of a saved density design and repair its trajectory at 1.8 mm")
@@ -385,6 +452,8 @@ def main() -> None:
                  f"{record['repaired_at']:g} mm, scale {record['scale']:.3f}" if "validation" in record
                  else f"NOT inside the limits: {record['repair_failed']}")
               + f"; the density model read {record['log_det_density_model']:.3f}")
+    elif args.extend:
+        print(table(extend(args.names or (PRIMARY, REFERENCE), size=args.size, meshes=args.extend)))
     elif args.table:
         print(table(json.loads(COMPARISON.read_text())))
     elif args.compare:
@@ -394,18 +463,26 @@ def main() -> None:
         BAR_TRAJECTORY.write_text(json.dumps(record, indent=1))
         print(f"wrote {BAR_TRAJECTORY}: validation log det {record['validation']['mean']:.3f}")
     elif args.backend:
-        path = design_path(args.backend, args.mode)
+        tag, options = ("t5", STEERED) if args.steered else ("t4", OPTIONS)
+        path = design_path(args.backend, args.mode, tag)
+
+        def checkpoint(current, phases):
+            codesign.save_shape(path.with_name(path.stem + "_partial.npz"), current, {"phases": phases})
+
         if args.mode == "shape":
-            shape, record = shape_design(args.backend, evaluations=args.evaluations)
+            shape, record = shape_design(args.backend, options, evaluations=args.evaluations, tag=tag)
         elif args.mode == "joint_fine":
             shape, record = fine_repair(args.backend)
+        elif args.mode == "joint_continued":
+            if not args.steered or f"{args.backend}, joint" != PRIMARY:
+                parser.error("joint_continued continues the primary candidate: --backend ffd --steered")
+            shape, record = continued_design(options, trajectory_evaluations=args.trajectory_evaluations,
+                                             geometry_evaluations=args.geometry_evaluations, checkpoint=checkpoint)
         else:
-            def checkpoint(current, phases):
-                codesign.save_shape(path.with_name(path.stem + "_partial.npz"), current, {"phases": phases})
-
-            shape, record = joint_design(args.backend, rounds=args.rounds,
+            shape, record = joint_design(args.backend, options, rounds=args.rounds,
                                          trajectory_evaluations=args.trajectory_evaluations,
-                                         geometry_evaluations=args.geometry_evaluations, checkpoint=checkpoint)
+                                         geometry_evaluations=args.geometry_evaluations, checkpoint=checkpoint, tag=tag)
+        record["safety_gradient"] = bool(options.safety_gradient)
         codesign.save_shape(path, shape, record)
         print(f"wrote {path}: validation log det {record['validation']['mean']:.3f} "
               f"(sd {record['validation']['sd']:.3f}), {record['seconds'] / 60:.0f} min")

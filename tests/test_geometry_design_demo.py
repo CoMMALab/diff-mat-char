@@ -69,3 +69,13 @@ def test_the_committed_designs_the_demonstration_names_exist():
     for name, _ in demo.ROWS:
         if not name.startswith("topology, joint"):  # present once step 9 has run for the joint field
             assert name in saved, name
+
+
+def test_the_summary_names_the_primary_candidate_with_its_verdict_and_its_controls():
+    values = {demo.BAR_BEST: (30.59, 30.61), designs.PRIMARY: (31.45, 31.47)}
+    lines = demo.primary(_results(values))
+    assert lines[0].startswith("Primary candidate:") and "PASS against the bar" in lines[0] and "+0.840" in lines[0]
+    assert any("thinnest wall" in line and "PASS" in line for line in lines)  # from the committed export
+    assert "FAIL against the bar" in demo.primary(_results(values, failing=(designs.PRIMARY,)))[0]
+    assert demo.primary(_results({demo.BAR_BEST: (30.59, 30.61)})) == []
+    assert "Primary candidate:" in demo.summarize(_results(values))
