@@ -31,11 +31,11 @@ periodic remeshing**.
 | 5d | Animations of the final shape designs (user request): bar, spline sections, FFD; not the neural designs | **done** |
 | 6 | Density in the solver: per-element factor on energy and mass, with derivatives | **done** (diff-vbd `37c693b`) |
 | 7 | The density design problem; what low density does to the solver | **done** |
-| 8 | Topology optimization (fixed trajectory, then joint) | in progress (8a, fixed trajectory, running on linbox03; started early on the user's instruction) |
-| 9 | Reconstruct the solid and judge it | code written and tested on test fields (user asked for it early); waits for step 8's field |
-| 10 | The ablation table | code written (`designs --ablation`); waits for step 9's rows |
-| 10b | Animation of the topology solid, with the others re-rendered if they changed (same request) | |
-| 11 | Demo, README and the record | |
+| 8 | Topology optimization (fixed trajectory, then joint) | **done** (`cf240da`, `c09c67d`): density model 31.34 and 32.26, 98% black-or-white, merit non-decreasing within stages |
+| 9 | Reconstruct the solid and judge it | **done** (`cf240da`, `c09c67d`): negative; neither density design survives as a solid |
+| 10 | The ablation table | **done** (`c09c67d`) |
+| 10b | Animation of the topology solids (user request) | **done** (`runs/thrust4_animations/topology_{shape,joint}.mp4`) |
+| 11 | Demo, README and the record | **done** (`c09c67d`, `278d69b`): clean-checkout run, exit 0 |
 
 Outer repo: branch `thrust4-representations`, cut from `thrust3-objective` after step 0.
 Submodule `external/diff-vbd`: branch `experiment-design`.
@@ -1289,3 +1289,38 @@ scatter of `t4_comparison.json`.
   checkout on the designs concerned (below).
 - README: sections joint noted as over the stretch limit on one 2.5 mm mesh too (this
   run); demo time stated as half an hour to an hour.
+
+**Step 11's check, rerun after the fix (clean checkout at `278d69b`, 03:39 to 04:12, exit
+0, 33 min, five designs x 2 meshes).** bar best 30.596 (30.591 to 30.601); sections joint
+31.247; FFD joint 31.461 (31.461 to 31.462); neural joint 32.038 (31.941 to 32.135);
+density joint solid 30.719, stretch FAIL on one mesh. Claims: FFD joint beats the bar PASS;
+sections joint FAIL (outside a limit on record); neural joint FAIL (outside a limit on
+record); density joint solid FAIL (fails a control, outside a limit on record). These are
+the README's statements. **Step 11 is finished**: the demo runs end to end from a clean
+checkout following the README, and its verdicts agree with what the README claims.
+- Found while starting the last animation: the README's `animate --thrust4` line named an
+  output folder the command does not default to; it now passes `--out`.
+- Step 10b (the user's "Animate when finalized"): `animate --thrust4 --designs
+  topology_shape topology_joint` running locally (`runs/t4logs/animate_topology.log`).
+
+**Step 10b, animations of the density designs' solids (done 2026-12-23 04:55).**
+`runs/thrust4_animations/topology_shape.mp4` and `topology_joint.mp4` (git-ignored, like
+the others), 101 frames each, about 20 min a video; peak wrench 13.8 N / 584 N mm and
+14.4 N / 564 N mm. One frame of the joint one looked at: the solid in frame, bending, with
+the shoulders where the reconstructed section meets the exact mounting zones visible.
+
+## Thrust 4: every step finished (2026-12-23)
+
+Steps 0 to 11 are done and pushed on `thrust4-representations`; diff-vbd is at `37c693b`
+on `experiment-design`. The loop is stopped. What stands:
+- Best validated design: FFD joint, 31.463 +- 0.005 (2.5 mm) / 31.531 +- 0.077 (1.8 mm),
+  +0.86 / +0.90 over the bar under its best trajectory, inside every limit.
+- Shapes alone beat the bar at equal volume for all three shape backends (+0.37, +0.37,
+  +0.66 at 1.8 mm). Spline sections joint +0.64 but on the stretch limit. Neural joint
+  fails at 1.8 mm (route abandoned by the user). Density designs gain nothing as solids.
+- Open for the user: the assumptions listed under "Assumptions for the user to confirm"
+  (averaging radius, stretch and traction limits, feature size, noise model, the density
+  choices); the deferred checks (noise and material sensitivity, model form,
+  expressivity); linbox02 rejected the password given; a missing megakernel library fails
+  quietly as "no simulated trajectory was inside the limits" instead of raising (seen on
+  linbox03's first launch, not fixed).

@@ -310,10 +310,11 @@ uv run python -m diff_mat_char.geometry_design.designs --compare                
 uv run python -m diff_mat_char.geometry_design.designs --ablation                        # the table
 ```
 
-Blender animations of the bar and of the spline-section and free-form-deformation designs:
+Blender animations of the bar, the spline-section and free-form-deformation designs and the
+density designs' solids (one `.mp4` per design in the output folder; `--designs` picks some):
 
 ```bash
-uv run python -m diff_mat_char.geometry_design.animate --thrust4     # writes runs/thrust4_animations/*.mp4
+uv run python -m diff_mat_char.geometry_design.animate --thrust4 --out runs/thrust4_animations
 ```
 
 How each piece was checked, with numbers, is in
