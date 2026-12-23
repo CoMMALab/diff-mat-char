@@ -21,12 +21,12 @@ the quantity it controls, record the measurement, then run.
 
 | # | Step | State |
 |---|------|-------|
-| 0 | Set up: branch `thrust5-ffd-safety-adjoint`, this file | **done** |
-| 1 | The FFD joint design as the primary candidate: (i) six 1.8 mm meshes for it and for the bar; (ii) manufacturability as measured controls, exported surface; (iii) named primary in `designs.py`, the demo, this file | not started |
-| 2 | Differentiable safety measures (JAX, gradients to positions and rest positions); smooth maximum chosen by measurement; frozen or smooth neighbourhoods decided by measurement | not started |
-| 3 | The smoothed safety cost through `information_gradient`'s reverse pass; checked against finite differences of rollouts down to the 288 FFD variables | not started |
-| 4 | The optimizer uses it, behind an option; weight set from a measurement | not started |
-| 5 | Re-run the FFD designs with the safety gradient: shape from the bar, joint from the bar, joint continued from the primary candidate; the table at 2.5 mm (five) and 1.8 mm (six) | not started |
+| 0 | Set up: branch `thrust5-ffd-safety-adjoint`, this file | **done** (`69a68e6`) |
+| 1 | The FFD joint design as the primary candidate: (i) six 1.8 mm meshes for it and for the bar; (ii) manufacturability as measured controls, exported surface; (iii) named primary in `designs.py`, the demo, this file | **done** (`c0325bc`) |
+| 2 | Differentiable safety measures (JAX, gradients to positions and rest positions); smooth maximum chosen by measurement; frozen or smooth neighbourhoods decided by measurement | **done** (`5ee4488`) |
+| 3 | The smoothed safety cost through `information_gradient`'s reverse pass; checked against finite differences of rollouts down to the 288 FFD variables | **done** (`5ee4488`) |
+| 4 | The optimizer uses it, behind an option; weight set from a measurement | **done** (`5ee4488`) |
+| 5 | Re-run the FFD designs with the safety gradient: shape from the bar, joint from the bar, joint continued from the primary candidate; the table at 2.5 mm (five) and 1.8 mm (six) | **running**: steered shape run done (31.054 +- 0.011 on validation meshes); steered joint run on linbox03; continued run locally |
 | 6 | The record: demo, README, ablation; animation and surface if the primary candidate changed | not started |
 
 Outer repo: branch `thrust5-ffd-safety-adjoint`, cut from `thrust4-representations` at
@@ -114,3 +114,316 @@ gradient of this thrust steers against these numbers.
 Branch `thrust5-ffd-safety-adjoint` cut from `thrust4-representations` at `0dfc811` and
 pushed; this file created. No code changed, so there is nothing new for the suite to say;
 its last-read state is recorded above.
+
+## Step 1: the FFD joint design as the primary candidate (done 2026-12-23, `c0325bc`)
+
+**The primary candidate is `designs.PRIMARY = "ffd, joint"`** (`assets/designs/t4_ffd_joint.*`),
+measured against `designs.REFERENCE = "bar, its best trajectory"`. Later steps compare with it
+by these names.
+
+Code: `designs.py` (`PRIMARY`, `REFERENCE`, `summarize`, `extend`, CLI `--extend N --size`),
+new `geometry_design/manufacture.py` (`bar_surface`, `design_surface`, `write_stl`,
+`read_stl`, `controls`, `export`, CLI), `demo.py` (the row is labelled "(primary candidate)";
+`primary()` prints its verdict against the bar and its manufacturability controls in the
+summary). Tests: `tests/test_geometry_design_manufacture.py` (6), one more in
+`tests/test_geometry_design_demo.py`. Files: `assets/designs/primary_candidate.stl`
+(57,600 triangles, vertices 0.5 mm apart on the bar, mm, z along the bar),
+`.trajectory.json`, `.report.json`.
+
+**(i) The evidence, six fresh 1.8 mm meshes each** (three new ones each, on linbox03, about
+8 minutes a mesh; `assets/designs/t4_comparison.json`, earlier meshes kept):
+
+| design | 2.5 mm, 5 meshes | 1.8 mm, 6 meshes | inside every limit |
+|---|---|---|---|
+| bar, its best trajectory | 30.598 +- 0.003 (30.596 to 30.603) | 30.628 +- 0.004 (30.623 to 30.633) | yes, all 11 |
+| FFD joint (primary) | 31.463 +- 0.005 (31.458 to 31.471) | 31.519 +- 0.056 (31.481 to 31.619) | yes, all 11 |
+
+Gain +0.865 / +0.891. By the claim rule at 1.8 mm: its lowest minus the bar's highest is
++0.848 against twice the larger sd, 0.112: holds. The three new FFD readings are 31.487,
+31.485, 31.551; the sd over six is 0.056 (it was 0.077 over three; one of the first three,
+31.619, is the outlier). The bar's sd over six is 0.004 (0.001 over three was too small).
+Margins on the 11 meshes, FFD joint: pointwise stretch 1.443 to 1.470 (limit 1.5); nonlocal
+stretch 1.425 to 1.435 (1.5); **peel 0.615 to 0.641 MPa (0.65): the tightest, 98.6% of the
+limit at 1.8 mm**; shear 0.591 to 0.627 MPa (0.65); rig usage 0.994. The bar: stretch 1.405
+to 1.421, peel 0.573 to 0.596, shear 0.526 to 0.569, rig usage 1.000.
+So: inside every limit on every new mesh; the candidate stands as it is, no repair. The
+peel margin is 0.009 MPa at 1.8 mm, and peel drifts upward by 3.6% per refinement (Thrust 4
+step 2b): on a still finer mesh this design would probably read over 0.65. That is a
+statement about the assumed limit and the unconverged measure, not a failure on record.
+
+**(ii) Manufacturability, measured on the committed design** (`manufacture.controls`):
+
+| control | measured | limit | |
+|---|---|---|---|
+| thinnest wall | 19.28 mm | >= 4 mm | PASS |
+| largest control displacement | 5.40 mm | <= 6 mm (backend range) | PASS |
+| largest displacement gradient | 0.383 | <= 0.5 (backend range) | PASS |
+| largest surface displacement | 2.59 mm | reported | |
+| clearance to the envelope | 2.95 mm | >= 0 | PASS |
+| volume, backend integral | 1.0000002 of the bar's | within 0.5% | PASS |
+| volume enclosed by the exported surface | 1.000005 | within 0.5% | PASS |
+| volume read back from the STL file | 1.000005 | within 0.5% | PASS |
+| largest motion of a mounting-zone surface point | 0 mm (exactly) | 0 | PASS |
+| smallest determinant of the map | 0.735 | > 0: one body, no fold | PASS |
+| open edges of the exported surface | 0 | 0: closed | PASS |
+
+What the numbers say about the shape: it is a gentle one. No wall thinner than 19.3 mm of
+the bar's 20, the surface moved by at most 2.6 mm: a bend and shear of the section along
+the span more than a thinning. Nothing here needs a small tool or a thin web. Not measured:
+surface curvature, draft or parting for moulding, tolerance of the information to
+manufacturing error (deferred with the other sensitivity checks).
+
+**(iii)** Named in `designs.py`, the demo and here (above).
+
+**The check.** Table at both sizes: above. Inside every limit on every new mesh: yes. The
+exported surface encloses 1.000005 of the bar's volume: within 0.5%.
+
+The ablation record `docs/figures/thrust4_ablation.json` was regenerated from the extended
+comparison (FFD joint at 1.8 mm now 31.519 +- 0.056, +0.89; every design's gain at 1.8 mm
+moved by 0.003 with the bar's mean, 30.631 to 30.628). **The README still quotes the
+three-mesh figures (31.531 +- 0.077, +0.90): step 6 rewrites that section.**
+
+## Step 2: differentiable safety measures (done 2026-12-23, `5ee4488`)
+
+Started while step 1's meshes ran, on the user's instruction ("Start on step 2 while the
+meshes run").
+
+Code: new `geometry_design/safety_gradient.py` (`SmoothSafety`, `Readings`, `smooth_maximum`,
+`gap_study`, `freezing_study`, CLI `--gap`, `--freezing`). Tests:
+`tests/test_geometry_design_safety_gradient.py` (9, no simulation). Record:
+`docs/figures/thrust5_smooth_safety.json`.
+
+**What it is.** Everything is in units of usage (fraction of the limit, as
+`safety.limit_usage`). Per step, in JAX: element-mean deformation gradients, averaged by rest
+volume over each element's neighbourhood, largest principal stretch; and the cone-averaged
+traction on the bonded faces from `grad_x` of the elastic potential, its normal part (peel)
+and the size of its tangential part (shear). A smooth maximum over elements (face nodes) and
+steps. `value_and_gradients(positions (K, V, 3), rest)` returns the three usages and their
+gradients with respect to every step's positions and to the rest positions. The tractions'
+gradient is a derivative of `grad_x E`, taken by JAX (reverse over reverse); nothing in the
+solver was touched. Frozen per mesh: the neighbourhoods, and the bonded faces' areas, cone
+weights and normals (the mounting zones do not move under any design). The volumes that
+weight the average and the gradient operators follow the rest positions. Entries whose term
+is below exp(-30) of the largest, or where the quantity has no derivative (two equal
+principal stretches, zero tangential traction), are left out; the set is chosen per
+evaluation and not differentiated.
+
+**(a) The smooth maximum, by measurement.** Two candidates: plain log-sum-exp ("lse", never
+below the maximum) and the volume-weighted, normalized form ("mean", never above it). One
+fresh quadratic mesh per case, real rollouts; gap = smooth minus exact, in usage, for
+(nonlocal stretch, peel, shear):
+
+| case (elements, face nodes) | exact usage | lse 40 | lse 80 | lse 160 | lse 320 | mean 160 | mean 320 |
+|---|---|---|---|---|---|---|---|
+| bar, 5 mm (2222, 150) | 0.762 0.832 0.805 | +0.113 +0.095 +0.084 | +0.046 +0.041 +0.039 | +0.019 +0.017 +0.017 | +0.008 +0.007 +0.007 | -0.064 -0.048 -0.043 | -0.034 -0.026 -0.023 |
+| bar, 2.5 mm (17788, 506) | 0.787 0.883 0.871 | +0.150 +0.094 +0.083 | +0.058 +0.038 +0.033 | +0.022 +0.016 +0.013 | +0.008 +0.007 +0.005 | -0.068 -0.057 -0.059 | -0.036 -0.030 -0.031 |
+| FFD joint, 5 mm (2099, 133) | 0.807 0.911 0.911 | +0.117 +0.086 +0.079 | +0.048 +0.038 +0.033 | +0.020 +0.017 +0.014 | +0.008 +0.007 +0.006 | -0.059 -0.050 -0.054 | -0.031 -0.026 -0.028 |
+| FFD joint, 2.5 mm (17726, 484) | 0.858 0.945 0.949 | +0.134 +0.093 +0.088 | +0.049 +0.038 +0.037 | +0.017 +0.016 +0.015 | +0.007 +0.006 +0.006 | -0.072 -0.057 -0.057 | -0.038 -0.030 -0.030 |
+
+(Sharpness 10 and 20 are in the record: gaps of 0.2 to 0.9.) Two things were not what I
+expected: the plain log-sum-exp gap does NOT grow with the element count (eight times the
+elements from 5 to 2.5 mm, gap within 0.003 at sharpness 160), and it closes on the maximum
+about three times faster than the weighted form.
+**Chosen: log-sum-exp, sharpness 160** (`safety_gradient.KIND`, `SHARPNESS`). Reason, from
+the table: its gap is 0.013 to 0.022 on both designs at both sizes, a fifth of the band
+between where the charge starts (0.90 of a limit) and the limit; it never reads below the
+true maximum, so a charge on it cannot let a violation through unseen; and it is the same
+at 5 and 2.5 mm. Sharpness 80 would put the gap at 0.03 to 0.06, half the band. The exact
+maxima from the new code equal `safety.SafetyMeasures` to 3e-15 in all four cases.
+
+**(b) Neighbourhoods: frozen.** The primary candidate's 5 mm mesh, carried along three random
+FFD directions by 0.1, 0.25, 0.5 and 1 mm of boundary motion both ways and simulated (24
+rollouts). The exact nonlocal stretch with neighbourhoods rebuilt on the moved mesh and with
+the unmoved mesh's neighbourhoods agree to 1e-15 at every step size; the smooth one to 8e-9
+at worst (1 mm), against changes of 1e-3 to 1.4e-2. So freezing costs nothing measurable.
+Why: the stretch peaks at the mount edge, where the nodes do not move under any design, so
+the peak element's neighbourhood is the same set; the neighbourhoods that do change carry
+weights below 1e-8 in the smooth maximum. This holds while the peak stays at the mounts; a
+design whose peak moves into the designable span would need the measurement again.
+Also read off the same runs: the response is linear over the whole range (the change at
+1 mm is 10.0 times the change at 0.1 mm for stretch and peel in all three directions), and
+the smooth measure's change is within 5% of the exact one's for stretch, 2 to 6% for peel
+(shear changes are ten times smaller and differ by up to 60% in relative terms, 1e-4 in
+absolute terms).
+
+**The check.**
+- *Gradients against finite differences of the same smoothed function, to round-off*: made-up
+  trajectory (pull, twist, bend; 3 steps) on the 5 mm bar, linear and quadratic tets, both
+  kinds, random directions in positions and in rest positions (mid-edge rest nodes at their
+  corners' midpoints), entry sets held fixed. Central differences, relative error by step:
+  1e-4: up to 1.4e-4; 1e-5: up to 1.4e-6; 1e-6: 3e-8 at worst (falls as the step squared
+  until round-off). The test holds 1e-6 at step 1e-6.
+- *Smoothed values against `safety.SafetyMeasures`*: within the gap of the table (0.013 to
+  0.022 above, at the chosen setting).
+- *(b)*: above.
+
+Cost: reading every element at every step, and the gradient, on the 5 mm quadratic bar took
+0.4 s and 1.4 s for 4 steps on CPU.
+
+## Step 3: through the geometry adjoint (done 2026-12-23, `5ee4488`)
+
+Started ahead while step 1's last meshes ran (same instruction as step 2).
+
+Code: `safety_gradient.measure_cost`, `charge`, `add_costs`: `state_cost` functions for
+`information_gradient.log_det_shape_gradient`. **The existing `state_cost` hook carries all
+three measures unchanged**: each is a function of the deformed positions and the rest
+positions only (the traction is `grad_x` of the elastic potential at the held nodes, which
+needs no solver quantity). Nothing in `information_gradient.py` or in `newton_mk` changed.
+Tests: one GPU test and one for `charge` / `add_costs` in
+`tests/test_geometry_design_safety_gradient.py` (11 in all). Records:
+`docs/figures/thrust5_safety_adjoint_{bar,ffd}.json`.
+
+**The check**, quadratic 5 mm mesh, the full 100-step trajectory, three random FFD directions
+normalized to 1 mm of boundary motion, central differences of full rollouts with design steps
+of 1e-2 and 1e-3, the derivative of each smooth usage (log-sum-exp, 160) pulled back through
+`realization.pull` to the 288 variables:
+
+| shape, trajectory | usage (stretch, peel, shear) | derivative sizes | worst relative difference, step 1e-2 | step 1e-3 |
+|---|---|---|---|---|
+| bar, its best trajectory | 0.749 0.864 0.793 | 7e-4 to 9e-3 | 9.9e-7 | 4.1e-7 |
+| FFD joint shape, its trajectory | 0.812 0.913 0.946 | 2e-4 to 8e-3 | 4.4e-6 | 8.8e-7 |
+
+Held to 2e-4 (the information gradient's tolerance): met with a factor of 45 to spare.
+*With the cost off*: the plain gradient repeated gives a largest difference of 1.4e-12 (bar)
+and 6e-13 (FFD) against a largest entry of 4e-2, and with a cost on the log det of the same
+run differs from the plain one by under 1e-11: solver repeatability.
+Cost of a gradient evaluation with a safety cost: 24 to 52 s against 48 to 64 s plain on the
+shared GPU (the plain one includes compilation): no measurable overhead.
+
+**A false alarm worth keeping.** The committed GPU test first failed: peel off by 1.17%,
+shear by 6.7%, the same in every direction and at every step size, stretch erratic. Cause,
+found by splitting the derivative into its parts: (1) `rollout.roll_out` returns the rest
+state as its first frame (K + 1 frames), the adjoint's cost sees the K simulated ones; my
+finite-difference function used all K + 1. (2) The test copied the information gradient's
+10-step, 0.4 mm motion, where the usages are 0.05 to 0.07; there the rest frame's entries
+(usage 0) carry visible weight in a log-sum-exp (exp(-160 x 0.06) each, thousands of them),
+and the smooth stretch is not a smooth function of the design at all (at rest the principal
+stretches coincide; which elements are left out for that flips between evaluations). At
+working usage (0.75 to 0.95) the same extra frame weighs exp(-120) and the full-trajectory
+check above was unaffected (it too had the extra frame). Fixed in the test, not in the
+tolerance: same frames on both sides, eight times the motion (usages 0.11 to 0.30), 5.5e-6
+at worst. `safety_gradient._rolled` now drops the rest frame too.
+**Consequence for step 4:** the smooth measures steer only where a usage is well above zero;
+that is where they are charged (beyond 0.9), so it costs nothing, but a charge level near
+zero would not work.
+
+## Step 4: the optimizer uses it (done 2026-12-23, `5ee4488`)
+
+Code: `optimize_geometry.Options.safety_gradient` (default False) and
+`safety_gradient_weight` (`SAFETY_GRADIENT_WEIGHT = 30`). With the option, `optimize_shape`
+builds one `SmoothSafety` per mesh and adds `safety_gradient.charge(smooth, weight,
+safety_target)` to the `state_cost` the adjoint differentiates, so the charge is inside
+`gradient.objective` and its gradient inside the ascent direction; nothing is charged
+outside. Each row gains `smooth_safety_use`; `safety_cost` is the charge either way;
+`stretch_cost` is the pointwise-stretch cost alone. **The level is `safety_target` (0.9) on
+every mesh**, not the larger of that and the mesh's starting use: that rule existed because
+a charge without a gradient stopped the optimizer on meshes that read high (Thrust 4, 5b);
+with a gradient the optimizer is steered instead. Test: one GPU test in
+`tests/test_geometry_design_safety_gradient.py`. Records:
+`docs/figures/thrust5_safety_weight.json`, `thrust5_step4_short_runs.json`.
+
+**The weight, from a measurement.** Sizes in the optimizer's own metric (boundary motion,
+damped, within the equal-volume tangent): the rate of change of a function along its own
+steepest direction per unit of metric length. Quadratic 5 mm meshes.
+
+| shape (mesh) | log det alone | smooth usage: stretch, peel, shear | cosine with log det | weight at which the charge's gradient equals log det's at usage 1.0 |
+|---|---|---|---|---|
+| FFD joint (mesh A) | 0.0626 | 0.0145 0.0108 0.0100 | 0.27 0.31 0.33 | 21.6 29.0 31.3 |
+| FFD joint (mesh B) | 0.0640 | 0.0146 0.0123 0.0087 | 0.25 0.27 0.43 | 22.0 26.1 36.8 |
+| bar, its best trajectory | 0.0604 | 0.0137 0.0122 0.0092 | 0.39 0.40 0.61 | 22.0 24.9 33.0 |
+
+(weight = size(log det) / (2 x 0.1 x size(usage)): the charge is w (u - 0.9)^2, its gradient
+at u = 1.0 is 0.2 w grad u; at u = 0.9 it is zero.) **Chosen: 30**, inside the measured 22 to
+37 for all three measures on all three meshes. All three usages rise with log det on both
+shapes (positive cosines), so there is a trade for the gradient to steer; stretch and peel
+gradients are nearly parallel (cosine 0.98), shear is separate (0.55 to 0.65).
+Also seen: on one of three fresh 5 mm meshes the FFD joint design carried a pointwise-stretch
+cost of 3.55 whose gradient was 500 times the log det's (merit gradient 33.7); on the other
+two that cost was zero. The pointwise stretch of the designable part on a 5 mm mesh is that
+mesh-dependent.
+
+**The check.**
+1. *Predicted against realized change of each safety measure, step by step* (the six steps
+   the "on" run below kept; per-measure gradients by three extra adjoint solves at each
+   point; change of smooth usage for stretch, peel, shear, and of log det):
+
+   | step | boundary travel, mm | predicted | realized | log det predicted / realized |
+   |---|---|---|---|---|
+   | 1 | 0.039 | -0.00070 -0.00062 +0.00012 | -0.00070 -0.00063 +0.00012 | +0.0052 / +0.0053 |
+   | 2 | 0.010 | -0.00001 -0.00000 +0.00001 | -0.00001 -0.00000 +0.00001 | -0.0001 / -0.0001 |
+   | 3 | 0.020 | -0.00008 -0.00008 -0.00001 | -0.00008 -0.00008 -0.00001 | +0.0005 / +0.0005 |
+   | 4 | 0.029 | -0.00010 -0.00007 +0.00018 | -0.00010 -0.00007 +0.00018 | +0.0042 / +0.0042 |
+   | 5 | 0.022 | -0.00007 -0.00005 +0.00013 | -0.00007 -0.00005 +0.00013 | +0.0031 / +0.0031 |
+   | 6 | 0.033 | -0.00003 -0.00002 +0.00004 | -0.00003 -0.00002 +0.00004 | -0.0004 / -0.0004 |
+
+   Agreement to the digits shown. The steps are short (0.01 to 0.04 mm), so this confirms
+   the gradient along the optimizer's own steps, not a long linear range; step 2's
+   measurement showed linearity to 1 mm along random directions.
+2. *Off against on, same start, same mesh, 12 evaluations each.* Start: the FFD shape-only
+   design under the primary candidate's trajectory (nearly the candidate's own shape:
+   thinnest wall 19.3 mm in both), one 5 mm mesh shared by patching `backend.realize`,
+   no validation meshes.
+
+   | | off | on |
+   |---|---|---|
+   | log det, start to end | 31.538 to 31.544 | 31.538 to 31.551 |
+   | trials kept, of 11 | 3 | 6 |
+   | trials refused for a safety limit | 0 | 0 |
+   | exact usage at the end (stretch, peel, shear) | 0.804 0.918 0.878 | 0.804 0.918 0.878 |
+   | safety charge | 0 (level = this mesh's start, 0.919) | 0.041 to 0.039 |
+
+   **What bounds the shape here is the lattice's range, not safety.** In both runs the
+   trials were turned back by the backend's own range penalty (`field` in the log): a
+   0.16 mm step cost 0.62 of penalty for +0.02 of log det. That penalty starts at 0.9 of the
+   6 mm control-displacement bound, 5.4 mm, and the candidate's largest control displacement
+   is 5.40 mm (step 1's table). With the safety gradient on, the direction changes enough to
+   keep twice as many trials, for +0.007 more log det in 12 evaluations on one mesh: not a
+   result, a sign.
+   An earlier pair of runs from the primary candidate itself (kept in
+   `runs/t5logs/step4_from_primary.log`): one step (travel 0.62 mm) that removed a
+   pointwise-stretch cost of 0.25 specific to that mesh, at -0.008 of log det, then "no
+   uphill step of any useful size", identically off and on (safety usage 0.89, under the
+   level). The candidate is near a stationary point of the shape phase under its trajectory.
+3. *The suite with the option off*: passes, see below.
+
+**What this says before step 5.** In Thrust 4's joint FFD run the geometry phase gained 0.02.
+The cause now measured is the 6 mm displacement range of the lattice (a bound set in Thrust 4
+step 4 from element inversion: no inverted element up to a displacement gradient of 0.5; the
+record gives no measurement behind the 6 mm displacement bound itself), not the safety limits, which no
+trial broke. So the safety gradient is not expected to change the FFD design much; step 5
+measures it as specified. **For the user:** whether the 6 mm control-displacement bound should
+be raised is a decision; the candidate's displacement gradient is 0.383 of an allowed 0.5, so
+the inversion criterion itself has room.
+
+## The suite, read for steps 1 to 4 (2026-12-23 16:32)
+
+The whole directory on the final code of steps 1 to 4 (option off by default), local GPU
+shared with other users' jobs: **340 passed, 5 skipped, the 9 known errors**
+(`tests/test_fem_engine.py`, `tests/test_materials.py`: baseline files absent), no failure,
+75 minutes. The legacy `tests/test_gpu.py` test that is known to fail passed this time. New
+in this thrust: `test_geometry_design_manufacture.py` (6), `test_geometry_design_safety_
+gradient.py` (12, two on the GPU), one more in `test_geometry_design_demo.py`. An earlier
+suite run on linbox03 (code of steps 1 to 3) was stopped at 45% after 50 minutes, with only
+the known errors, when the local run on the final code made it redundant.
+
+## Step 5: the steered runs (running)
+
+`designs.py`: `STEERED` (the Thrust 4 options with `safety_gradient=True`), CLI `--steered`
+(files `assets/designs/t5_ffd_<mode>.*`), `--mode joint_continued` (`continued_design`: the
+primary candidate, a geometry phase, a trajectory phase, repair), `--extend N --names ...`.
+`saved_designs` lists them as "ffd, shape, steered", "ffd, joint, steered", "ffd,
+joint_continued, steered". Started ahead of the suite on linbox03 (`~/t5logs/run5.sh`,
+logs `~/t5logs/run_ffd_{shape,joint}.log`); the suite has since passed on the same code.
+
+- **(i) shape from the bar, done** (linbox03, 30 min, 20 evaluations): validation
+  31.054 +- 0.011 on three fresh 2.5 mm meshes (path 30.602, 30.816, 30.974, 31.054), then
+  "no uphill step of any useful size". Thrust 4's shape-only design: 31.002 +- 0.004 in
+  72 min. **The safety charge never acted in this run**: usage 0.84 to 0.86 throughout,
+  under the 0.9 level. With no charge the steered optimizer is the Thrust 4 one, so the
+  0.05 between the two is another mesh and path, not the gradient. The table on fresh
+  meshes decides whether it is outside the noise.
+- (ii) joint from the bar (starts from the steered shape design, as in Thrust 4): running on
+  linbox03 since 16:05.
+- (iii) joint continued from the primary candidate: locally, after the suite.
+- Then: `t5_*` files copied back, `--compare` for the new designs at 2.5 mm (five) and
+  `--extend 6 --names ...` at 1.8 mm for them and for "ffd, shape".
