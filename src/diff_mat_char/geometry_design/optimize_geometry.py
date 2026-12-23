@@ -53,11 +53,15 @@ from diff_mat_char.experiment_design import information, optimize, rollout, sens
 from diff_mat_char.experiment_design.observations import MINI40_SI_40_2, SensorNoise
 from diff_mat_char.experiment_design.trajectory import PoseSpline
 from diff_mat_char.geometry_design import backend as backends
-from diff_mat_char.geometry_design import constraints, information_gradient, safety, sdf, tetmesh
+from diff_mat_char.geometry_design import constraints, information_gradient, safety, safety_gradient, sdf, tetmesh
 
 DESIGNS = Path(__file__).resolve().parents[3] / "assets" / "designs"
 GEOMETRY_PATH = DESIGNS / "geometry_d_optimal.npz"
 HISTORY_PATH = DESIGNS / "geometry_d_optimal.json"
+
+
+#: See ``Options.safety_gradient_weight``.
+SAFETY_GRADIENT_WEIGHT = 30.0
 
 
 @dataclass(frozen=True)
@@ -105,6 +109,17 @@ class Options:
     #: refinement and the optimization mesh is two refinements coarser than the finest.
     safety_target: float = 0.9
     safety_weight: float = 2.0e2
+    #: Steer the shape phase by the gradient of the safety measures instead (Thrust 5): the
+    #: smooth usages of ``safety_gradient`` (a log-sum-exp over elements, face nodes and steps)
+    #: are charged beyond ``safety_target`` inside the objective the adjoint differentiates,
+    #: ``safety_gradient_weight * sum_m max(usage_m - target, 0)^2``, so the ascent direction
+    #: knows what a step does to them. The level is the target on every mesh: with a gradient a
+    #: mesh that starts above it is steered back, not stopped. The hard limits are still judged
+    #: with the exact measures, on the validation meshes.
+    safety_gradient: bool = False
+    #: Set from a measurement (``docs/thrust5-progress.md``, step 4): at a usage of 1 the
+    #: charge's gradient is as large as the merit's own, in the optimizer's metric.
+    safety_gradient_weight: float = SAFETY_GRADIENT_WEIGHT
     volume_margin: float = 0.02  # of the bar's volume, inside each end of the band
     volume_weight: float = 1.0e4
     feature_margin: float = 1.0  # mm above the minimum feature size
@@ -369,18 +384,23 @@ def optimize_shape(backend, design, control, options: Options = Options(), *,
         state["meshes"] += 1
         # The stretch limit applies to the designable part (``constraints.designable_tets``).
         limited = realization.tets[constraints.designable_tets(backend.frame, realization.points, realization.tets)]
-        return realization, constraints.stretch_cost(limited, options.stretch_target, options.stretch_weight), limited
+        # The smooth safety measures of this mesh (its neighbourhoods and bonded faces), if they steer.
+        smooth = safety_gradient.SmoothSafety(realization.specimen, options.hard_limits) if options.safety_gradient else None
+        return realization, constraints.stretch_cost(limited, options.stretch_target, options.stretch_weight), limited, smooth
 
     def evaluate(at, mesh, note) -> _Point | None:
         """The merit and its gradient at ``at`` on ``mesh``; ``None`` if the design cannot be simulated."""
-        realization, stretch_cost, limited = mesh
+        realization, stretch_cost, limited, smooth = mesh
         started = time.perf_counter()
+        charged: dict = {}
+        state_cost = stretch_cost if smooth is None else safety_gradient.add_costs(
+            stretch_cost, safety_gradient.charge(smooth, options.safety_gradient_weight, options.safety_target, charged))
         try:
             nodes = realization.nodes(at)
             moved = realization.specimen.with_rest_positions(nodes)
             gradient = information_gradient.log_det_shape_gradient(
                 moved, spline, noise=options.noise,
-                wrench_cost=wrench_cost, state_cost=stretch_cost)
+                wrench_cost=wrench_cost, state_cost=state_cost)
         except (RuntimeError, FloatingPointError) as error:
             log(f"    not evaluated ({type(error).__name__}: {str(error)[:100]})")
             return None
@@ -394,18 +414,25 @@ def optimize_shape(backend, design, control, options: Options = Options(), *,
         safe = safety.SafetyMeasures(moved).over(gradient.positions)
         safety_use = safety.limit_usage(safe, options.hard_limits)
         # Charged beyond the target or beyond where this mesh started, whichever is higher.
-        level = np.maximum(options.safety_target, state["safety_start"].setdefault(state["meshes"], safety_use))
-        safety_cost = options.safety_weight * float(np.sum(np.maximum(safety_use - level, 0.0) ** 2))
+        if smooth is None:
+            level = np.maximum(options.safety_target, state["safety_start"].setdefault(state["meshes"], safety_use))
+            safety_cost = options.safety_weight * float(np.sum(np.maximum(safety_use - level, 0.0) ** 2))
+            stretch_charge, outside = gradient.state_cost, safety_cost
+        else:
+            # The charge is already inside ``gradient.objective``, with its gradient.
+            safety_cost = charged["charge"]
+            stretch_charge, outside = gradient.state_cost - safety_cost, 0.0
         # With validation meshes, they are where these limits are judged: this coarser mesh's
         # reading of them only steers. Without, this mesh is all there is.
         violations = _violations(geometry, usage, stretch, options, safe if validator is None else None)
-        merit = float(gradient.objective - float(penalty_value)) - safety_cost
+        merit = float(gradient.objective - float(penalty_value)) - outside
         row = {
             "evaluation": len(history), "mesh": state["meshes"], "vertices": int(nodes.shape[0]), "note": note,
             "log_det": float(gradient.log_det), "merit": merit,
-            "wrench_cost": gradient.wrench_cost, "stretch_cost": gradient.state_cost,
+            "wrench_cost": gradient.wrench_cost, "stretch_cost": stretch_charge,
             "field_penalty": float(penalty_value), "usage": float(usage.max()), "stretch": float(stretch),
             "safety": safe.record(), "safety_use": safety_use.tolist(), "safety_cost": safety_cost,
+            "smooth_safety_use": None if smooth is None else charged["usage"].tolist(),
             "volume": geometry.volume_fraction, "feature": geometry.minimum_feature,
             "envelope_margin": geometry.envelope_margin, "eikonal": geometry.eikonal,
             "travel": realization.travel(nodes), "violations": violations, "accepted": False,
@@ -413,7 +440,7 @@ def optimize_shape(backend, design, control, options: Options = Options(), *,
         }
         history.append(row)
         log(f"  {row['evaluation']:3d} mesh {row['mesh']:2d} {note:9s} log det {row['log_det']:.3f}  merit {merit:.3f} "
-            f"(wrench {row['wrench_cost']:.3f} stretch {row['stretch_cost']:.3f} field {row['field_penalty']:.3f})  "
+            f"(wrench {row['wrench_cost']:.3f} stretch {row['stretch_cost']:.3f} safety {safety_cost:.3f} field {row['field_penalty']:.3f})  "
             f"use {row['usage']:.3f}  stretch {stretch:.3f}  safety {safety_use.max():.2f}  volume {100 * row['volume']:.1f}%  "
             f"feature {row['feature']:.1f}  travel {row['travel']:.2f}  {row['seconds']:.0f} s"
             + ("" if not violations else f"  VIOLATES: {'; '.join(violations)}"))
