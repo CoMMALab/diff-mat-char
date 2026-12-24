@@ -26,8 +26,8 @@ the quantity it controls, record the measurement, then run.
 | 2 | Differentiable safety measures (JAX, gradients to positions and rest positions); smooth maximum chosen by measurement; frozen or smooth neighbourhoods decided by measurement | **done** (`5ee4488`) |
 | 3 | The smoothed safety cost through `information_gradient`'s reverse pass; checked against finite differences of rollouts down to the 288 FFD variables | **done** (`5ee4488`) |
 | 4 | The optimizer uses it, behind an option; weight set from a measurement | **done** (`5ee4488`) |
-| 5 | Re-run the FFD designs with the safety gradient: shape from the bar, joint from the bar, joint continued from the primary candidate; the table at 2.5 mm (five) and 1.8 mm (six) | **check run, numbers below; commits with step 6's code** |
-| 6 | The record: demo, README, ablation; animation and surface if the primary candidate changed | not started |
+| 5 | Re-run the FFD designs with the safety gradient: shape from the bar, joint from the bar, joint continued from the primary candidate; the table at 2.5 mm (five) and 1.8 mm (six) | **done** (`2d81bb3`): the primary candidate is unchanged; the geometry phase gained 0.000 with the gradient |
+| 6 | The record: demo, README, ablation; animation and surface if the primary candidate changed | **done** (`a306f90`): clean-checkout demo, exit 0, verdicts match the README |
 
 Outer repo: branch `thrust5-ffd-safety-adjoint`, cut from `thrust4-representations` at
 `0dfc811`. Submodule `external/diff-vbd`: branch `experiment-design` at `37c693b`.
@@ -406,7 +406,7 @@ gradient.py` (12, two on the GPU), one more in `test_geometry_design_demo.py`. A
 suite run on linbox03 (code of steps 1 to 3) was stopped at 45% after 50 minutes, with only
 the known errors, when the local run on the final code made it redundant.
 
-## Step 5: the FFD designs re-run with the safety gradient (check run 2026-12-23)
+## Step 5: the FFD designs re-run with the safety gradient (done 2026-12-23, `2d81bb3`)
 
 `designs.py`: `STEERED` (the Thrust 4 options with `safety_gradient=True`), CLI `--steered`
 (files `assets/designs/t5_ffd_<mode>.*`), `--mode joint_continued` (`continued_design`: the
@@ -494,3 +494,65 @@ to a few crushed elements at the mount edge).
 **Outcome of step 5.** The primary candidate is unchanged: `t4_ffd_joint`. The safety
 gradient is correct, costs nothing measurable per evaluation, and on this backend changes
 nothing, because the safety limits were not what limited the shape.
+
+## Step 6: the record (done 2026-12-23, `a306f90`)
+
+- `demo.py`: rows for the three steered designs (the steered shape only with `--all`), three
+  claims against the primary candidate and the earlier shape, and the primary candidate's
+  verdict and manufacturability controls in the summary (step 1). `designs.ABLATION_ROWS`:
+  the two steered joint designs; `docs/figures/thrust4_ablation.json` regenerated.
+- `README.md`, "Information-optimal specimen design": the table with the number of 1.8 mm
+  meshes per row and the three steered rows; new subsections "The primary candidate"
+  (evidence, margins, the exported surface, the controls) and "Steering the shape by the
+  safety limits" (what was checked, and that it changed nothing and why); five new entries
+  under "Still not established" (run-to-run spread, the lattice's range, that the gradient
+  helps anywhere, the peel margin, the scatter at 1.8 mm); the commands.
+- The primary candidate did not change, so no new animation and no re-export.
+
+**The check: the demo from a clean checkout, following the README.** Fresh clone of
+`thrust5-ffd-safety-adjoint` at `a306f90` in the scratch folder; `git submodule update
+--init`, `uv sync --extra cuda`, `uv run python -m diff_vbd.solver.newton_mk.build` (built
+7 libraries), `uv run python -m diff_mat_char.geometry_design.demo`. **Exit 0, 44 minutes**,
+11 designs on two fresh 2.5 mm meshes each. Means (lowest to highest), every control PASS
+unless said: bar T1 28.438; bar best 30.602 (30.597 to 30.607); sections joint 31.250;
+**primary candidate 31.454 (31.452 to 31.455)**; steered joint 31.511 (31.509 to 31.513);
+candidate continued 30.780; neural joint 31.945; reconstructed bar 30.512; density shape
+solid 30.574; density joint solid 30.774, stretch FAIL on a mesh; density joint shrunk
+30.424. Every mean is within its recorded scatter.
+Primary candidate: PASS against the bar (+0.846 from its lowest to the bar's highest), every
+manufacturability control PASS. Claims: the bar's best trajectory beats Thrust 1's PASS; FFD
+joint beats the bar PASS; sections joint FAIL and neural joint FAIL (outside a limit on
+record); **the steered joint design beats the primary candidate FAIL (outside a limit on
+record)**; **the candidate continued beats the candidate FAIL** (lower); all six density
+claims FAIL. These are the README's statements: the verdicts match.
+
+## Thrust 5: every step finished (2026-12-23)
+
+Steps 0 to 6 are done and pushed on `thrust5-ffd-safety-adjoint`; diff-vbd is unchanged at
+`37c693b` on `experiment-design`. What stands:
+- **The primary candidate is the Thrust 4 FFD joint design**, now with six 1.8 mm meshes
+  (31.519 +- 0.056 against the bar's 30.628 +- 0.004, +0.89), inside every limit on all 11
+  meshes, peel at 98.6% of its limit at 1.8 mm, with its surface, trajectory and measured
+  manufacturability controls exported.
+- **The safety derivatives are in the geometry adjoint and verified** (4.4e-6 against finite
+  differences of full rollouts down to the design variables; 2e-4 allowed), behind
+  `Options.safety_gradient`, off by default.
+- **They changed nothing in the FFD design**: the geometry phase gained 0.000 in both steered
+  joint runs; the lattice's 6 mm control-displacement range stops the shape, the safety
+  limits stop the trajectory. The steered joint design reads 0.05 to 0.06 higher and is over
+  the stretch limit on 1 of 9 meshes at 1.8 mm; the candidate continued is 0.7 lower.
+- **New facts**: two runs of the same FFD procedure differ by 0.05 to 0.06 (the first
+  measure of run-to-run spread); 5 mm meshes read one design's safety usage anywhere from
+  0.90 to 0.98; at 1.8 mm about one mesh in six to nine reads 0.1 to 0.3 high.
+
+**For the user to decide** (nothing here was changed without a decision):
+1. Whether to widen the FFD range (6 mm control displacement, no measurement behind it; the
+   measured inversion bound, displacement gradient 0.5, is at 0.383). It is what limits the
+   shape, and with it widened the safety gradient would have something to steer.
+2. Whether `Options.safety_gradient` should become the default. It was left off: it made
+   no design better here.
+3. The assumptions still unconfirmed: averaging radius 5 mm, averaged-stretch limit 1.5,
+   peel and shear limits 0.65 MPa (the candidate's peel margin is 0.009 MPa), 4 mm feature,
+   the noise model.
+4. Not examined: what the occasional high reading at 1.8 mm is; the trajectory phase taking
+   one 5 mm mesh's safety reading as the truth (it cost the continued run 0.7).
