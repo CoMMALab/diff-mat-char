@@ -26,7 +26,7 @@ the quantity it controls, record the measurement, then run.
 | 2 | Differentiable safety measures (JAX, gradients to positions and rest positions); smooth maximum chosen by measurement; frozen or smooth neighbourhoods decided by measurement | **done** (`5ee4488`) |
 | 3 | The smoothed safety cost through `information_gradient`'s reverse pass; checked against finite differences of rollouts down to the 288 FFD variables | **done** (`5ee4488`) |
 | 4 | The optimizer uses it, behind an option; weight set from a measurement | **done** (`5ee4488`) |
-| 5 | Re-run the FFD designs with the safety gradient: shape from the bar, joint from the bar, joint continued from the primary candidate; the table at 2.5 mm (five) and 1.8 mm (six) | **running**: steered shape run done (31.054 +- 0.011 on validation meshes); steered joint run on linbox03; continued run locally |
+| 5 | Re-run the FFD designs with the safety gradient: shape from the bar, joint from the bar, joint continued from the primary candidate; the table at 2.5 mm (five) and 1.8 mm (six) | **check run, numbers below; commits with step 6's code** |
 | 6 | The record: demo, README, ablation; animation and surface if the primary candidate changed | not started |
 
 Outer repo: branch `thrust5-ffd-safety-adjoint`, cut from `thrust4-representations` at
@@ -406,24 +406,91 @@ gradient.py` (12, two on the GPU), one more in `test_geometry_design_demo.py`. A
 suite run on linbox03 (code of steps 1 to 3) was stopped at 45% after 50 minutes, with only
 the known errors, when the local run on the final code made it redundant.
 
-## Step 5: the steered runs (running)
+## Step 5: the FFD designs re-run with the safety gradient (check run 2026-12-23)
 
 `designs.py`: `STEERED` (the Thrust 4 options with `safety_gradient=True`), CLI `--steered`
 (files `assets/designs/t5_ffd_<mode>.*`), `--mode joint_continued` (`continued_design`: the
 primary candidate, a geometry phase, a trajectory phase, repair), `--extend N --names ...`.
 `saved_designs` lists them as "ffd, shape, steered", "ffd, joint, steered", "ffd,
-joint_continued, steered". Started ahead of the suite on linbox03 (`~/t5logs/run5.sh`,
-logs `~/t5logs/run_ffd_{shape,joint}.log`); the suite has since passed on the same code.
+joint_continued, steered". The first two ran on linbox03, the third locally; the comparison
+ran on both machines and was merged (`runs/t5logs/`, the merge keeps every mesh that was
+run; linbox03's remaining meshes were stopped once every design had six at 1.8 mm).
 
-- **(i) shape from the bar, done** (linbox03, 30 min, 20 evaluations): validation
-  31.054 +- 0.011 on three fresh 2.5 mm meshes (path 30.602, 30.816, 30.974, 31.054), then
-  "no uphill step of any useful size". Thrust 4's shape-only design: 31.002 +- 0.004 in
-  72 min. **The safety charge never acted in this run**: usage 0.84 to 0.86 throughout,
-  under the 0.9 level. With no charge the steered optimizer is the Thrust 4 one, so the
-  0.05 between the two is another mesh and path, not the gradient. The table on fresh
-  meshes decides whether it is outside the noise.
-- (ii) joint from the bar (starts from the steered shape design, as in Thrust 4): running on
-  linbox03 since 16:05.
-- (iii) joint continued from the primary candidate: locally, after the suite.
-- Then: `t5_*` files copied back, `--compare` for the new designs at 2.5 mm (five) and
-  `--extend 6 --names ...` at 1.8 mm for them and for "ffd, shape".
+**The three runs** (Thrust 4 budgets: shape 40 evaluations; joint 100 trajectory and 30
+geometry evaluations; validation on three fresh 2.5 mm meshes):
+
+| run | validation log det | minutes | phases (log det on that phase's own 5 mm mesh) |
+|---|---|---|---|
+| (i) shape under the bar's best trajectory, from the bar | 31.054 +- 0.011 | 30 | 20 evaluations, then "no uphill step of any useful size" |
+| (ii) joint, from the bar (starts from (i), as in Thrust 4) | 31.517 +- 0.009 | 111 | trajectory 31.130 to 31.348; **geometry 31.369 to 31.369** (validation 31.277); trajectory 31.363 to 31.571 |
+| (iii) joint continued from the primary candidate | 30.779 +- 0.002 | 60 | **geometry 31.528 to 31.528** (validation 31.463, one step tried and not retained); trajectory 31.548 to 30.836 |
+
+**The table: fresh quadratic meshes, mean +- sd (lowest to highest), meshes in brackets.**
+
+| design | 2.5 mm | 1.8 mm | inside every limit |
+|---|---|---|---|
+| bar, its best trajectory | 30.598 +- 0.003 (30.596 to 30.603) [5] | 30.628 +- 0.004 (30.623 to 30.633) [6] | yes |
+| FFD shape, Thrust 4 | 30.992 +- 0.006 (30.983 to 30.999) [5] | 31.011 +- 0.021 (30.985 to 31.038) [6] | yes |
+| FFD shape, steered (i) | 31.056 +- 0.010 (31.042 to 31.069) [5] | 31.113 +- 0.111 (31.058 to 31.385) [8] | yes |
+| **FFD joint, Thrust 4 (primary candidate)** | 31.463 +- 0.005 (31.458 to 31.471) [5] | 31.519 +- 0.056 (31.481 to 31.619) [6] | yes, all 11 |
+| FFD joint, steered (ii) | 31.523 +- 0.006 (31.517 to 31.530) [5] | 31.571 +- 0.069 (31.514 to 31.696) [9] | **NO: largest principal stretch 1.594 on 1 of 9 meshes at 1.8 mm** (the other 13 meshes: 1.440 to 1.457) |
+| FFD joint, continued (iii) | 30.781 +- 0.005 (30.775 to 30.786) [5] | 30.796 +- 0.008 (30.783 to 30.803) [6] | yes |
+
+Safety margins on those meshes (peel MPa, limit 0.65; shear MPa, limit 0.65; nonlocal
+stretch, limit 1.5): primary 0.615 to 0.641 / 0.591 to 0.627 / 1.425 to 1.435; steered joint
+0.602 to 0.634 / 0.590 to 0.624 / 1.418 to 1.428; steered shape 0.584 to 0.608 / 0.551 to
+0.614 / 1.404 to 1.412; continued 0.578 to 0.607 / 0.540 to 0.636 / 1.397 to 1.405.
+
+**Does a new design replace the primary candidate, by the claim rule? No.**
+- (ii) reads higher than the candidate at both sizes (+0.061 at 2.5 mm, where its lowest
+  clears the candidate's highest by 0.046 against a required 0.012; +0.052 at 1.8 mm, inside
+  the scatter of 0.06 to 0.07 there). But it is over the pointwise stretch limit on one of
+  its nine 1.8 mm meshes (1.594, with log det 31.683 on that mesh). A design outside a limit
+  on record cannot win a claim. This is the failure Thrust 4 saw for the spline-section
+  joint design: the pointwise stretch at the mount edge is not mesh-converged, and a design
+  passes eight meshes and fails the ninth. The candidate has no such mesh among its 11; with
+  11 meshes that is not a proof that it has none.
+- (iii) is 0.68 to 0.72 below the candidate. Its geometry phase kept nothing; its trajectory
+  phase met a 5 mm mesh that read the candidate's own trajectory at 1.19 of the shear target
+  (0.9 of the limit, so 1.07 of the limit on that mesh) and pulled the trajectory back to
+  30.836 there (rig usage down to 0.939). Two 5 mm meshes of that one shape and trajectory
+  read the safety usage at 0.90 and 0.98 within this run: the trajectory phase works on one
+  5 mm mesh and takes that mesh's reading as the truth. A continuation from a converged
+  design is therefore not neutral; it can lose 0.7 to one unlucky mesh.
+- (i) is above Thrust 4's shape: +0.064 at 2.5 mm (lowest 31.042 against highest 30.999,
+  required 0.020: holds), +0.10 at 1.8 mm with one high reading (31.385) among eight; without
+  it the other seven span 31.058 to 31.086, all above Thrust 4's highest (31.038). By the
+  rule's margin it holds at 2.5 mm and not at 1.8 mm (lowest minus highest +0.019 against
+  twice the sd, 0.22 with the high reading in it).
+
+**Did the gradient let the geometry phase do more? No: 0.000 in both joint runs** (Thrust 4:
+0.02). And the gradient did not make any of the three designs:
+- In (ii)'s geometry phase the smooth safety usage was 0.88, under the 0.9 level, so the
+  charge and its gradient were zero; every one of four trials was turned back by the
+  lattice's range penalty (steps of 0.01 to 0.04 mm of boundary travel cost 0.08 to 1.6).
+- In (iii)'s the charge was active (0.028 on the first mesh, 0.30 on the second, which read
+  0.98), the direction included its gradient, and the range penalty still turned every
+  trial back.
+- In (i) the charge was zero for the 16 evaluations that made the shape; it became active
+  (0.040, usage 0.91) only on the last mesh, where no step was kept.
+- So where (i) and (ii) differ from Thrust 4's designs, the cause is not the safety
+  gradient: with the charge at zero the steered optimizer is the Thrust 4 optimizer except
+  for the level rule, which also charged nothing there. The differences are two runs of one
+  procedure on different meshes: 0.06 between shapes, 0.05 to 0.06 between joint designs.
+  That is a measurement of the procedure's run-to-run spread, which Thrust 4 did not have
+  (each design was one run).
+
+**What binds the FFD shape** is the lattice's accepted range (control displacement within
+6 mm, penalized from 5.4 mm): measured in step 4, seen again in every geometry phase here.
+The safety limits bind the trajectory, not the shape: the trajectory phases end at 0.998 to
+0.999 of a target (peel, Fy, shear).
+
+**Scatter at 1.8 mm comes from occasional high readings**: 31.385 among eight near 31.07;
+31.683 and 31.696 among nine near 31.54; 31.619 among six near 31.50. The sd at 1.8 mm is ten
+times that at 2.5 mm for these designs. One of the three high readings came with the stretch
+violation; the mechanism was not examined (Thrust 4 traced the neural design's version of it
+to a few crushed elements at the mount edge).
+
+**Outcome of step 5.** The primary candidate is unchanged: `t4_ffd_joint`. The safety
+gradient is correct, costs nothing measurable per evaluation, and on this backend changes
+nothing, because the safety limits were not what limited the shape.

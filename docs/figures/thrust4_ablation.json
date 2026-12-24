@@ -123,6 +123,54 @@
    }
   },
   {
+   "design": "free-form deformation, joint, re-run with the safety gradient",
+   "variables": 288,
+   "minutes": 111.3323672752323,
+   "sizes": {
+    "2.5": {
+     "mean": 31.523456770910904,
+     "sd": 0.005804619947066166,
+     "meshes": 5,
+     "feasible": true,
+     "gain": 0.9249962782829968,
+     "violations": []
+    },
+    "1.8": {
+     "mean": 31.571073153363045,
+     "sd": 0.06882936085498788,
+     "meshes": 9,
+     "feasible": false,
+     "gain": 0.9431484007223325,
+     "violations": [
+      "largest principal stretch 1.594"
+     ]
+    }
+   }
+  },
+  {
+   "design": "free-form deformation, joint, the primary candidate continued",
+   "variables": 288,
+   "minutes": 60.25122243791702,
+   "sizes": {
+    "2.5": {
+     "mean": 30.78088968491836,
+     "sd": 0.0048297825279967795,
+     "meshes": 5,
+     "feasible": true,
+     "gain": 0.18242919229045285,
+     "violations": []
+    },
+    "1.8": {
+     "mean": 30.795746753117687,
+     "sd": 0.007581430295381131,
+     "meshes": 6,
+     "feasible": true,
+     "gain": 0.16782200047697415,
+     "violations": []
+    }
+   }
+  },
+  {
    "design": "neural SDF, joint (abandoned)",
    "variables": 2273,
    "minutes": 193.6199299798153,
