@@ -178,6 +178,9 @@ Record: [`assets/designs/t4_comparison.json`](assets/designs/t4_comparison.json)
 | **Free-form deformation, joint: the primary candidate** | 288 | **31.463 +- 0.005** | **31.519 +- 0.056 (6)** | **+0.89** | yes, on all 11 meshes |
 | Free-form deformation, joint, made again | 288 | 31.523 +- 0.006 | 31.571 +- 0.069 (9) | | **no**: stretch 1.594 on 1 of 9 meshes at 1.8 mm |
 | Free-form deformation, joint, the primary candidate continued | 288 | 30.781 +- 0.005 | 30.796 +- 0.008 (6) | +0.17 | yes |
+| Free-form deformation, shape only, widened range | 288 | 30.963 +- 0.003 | 30.980 +- 0.014 (6) | +0.35 | yes |
+| Free-form deformation, joint, widened range | 288 | 31.836 +- 0.119 | 31.917 +- 0.181 (6) | | **no**: stretch 2.22 and 1.54 on 2 of 6 meshes at 1.8 mm |
+| Free-form deformation, joint, the primary candidate continued, widened range | 288 | 31.980 +- 0.292 | 32.126 +- 0.321 (6) | | **no**: stretch 2.05 to 2.76 on all 6 meshes at 1.8 mm, 1.52 on 1 of 5 at 2.5 mm |
 | Neural SDF, joint | 2,273 | 31.933 +- 0.033 | 32.397 +- 0.413 (3) | | **no**: stretch 2.0 to 2.4 at 1.8 mm |
 | Bar, reconstructed from its density field (control) | 0 | 30.533 +- 0.015 | 30.509 +- 0.032 (3) | -0.12 | yes |
 | Density, shape only, as a solid | 2,592 | 30.589 +- 0.040 | 30.620 +- 0.063 (3) | -0.01 | marginal: stretch 1.574 on 1 of 6 meshes at 1.8 mm |
@@ -186,7 +189,9 @@ Record: [`assets/designs/t4_comparison.json`](assets/designs/t4_comparison.json)
 
 "Shape only" is the shape under the bar's best trajectory; "joint" is shape and trajectory
 optimized together by alternation. "Made again" and "continued" are the runs with the shape
-phase steered by the gradient of the safety limits ([below](#steering-the-shape-by-the-safety-limits)).
+phase steered by the gradient of the safety limits ([below](#steering-the-shape-by-the-safety-limits));
+"widened range" are the same runs after the lattice's range was widened
+([below](#widening-the-lattices-range)).
 
 ### The primary candidate
 
@@ -208,7 +213,7 @@ with the fixture trajectory and the measured controls beside it
 | Control | Measured | Limit |
 |---|---|---|
 | Thinnest wall | 19.28 mm | at least 4 mm |
-| Largest control-point displacement | 5.40 mm | at most 6 mm (the backend's range) |
+| Largest control-point displacement | 5.40 mm | at most 12 mm (the backend's range; 6 mm when the design was made) |
 | Largest displacement gradient | 0.383 | at most 0.5 (the backend's range) |
 | Largest surface displacement | 2.59 mm | reported |
 | Clearance to the 30 x 30 mm envelope | 2.95 mm | at least 0 |
@@ -249,7 +254,7 @@ What was checked:
   of each safety measure's, so a weight of 30 makes the charge's gradient as large as the
   information's when a measure reaches its limit.
 
-What it did to the designs: **nothing.** The three free-form-deformation runs were repeated
+What it did to the designs in the range they were made in: **nothing.** The three free-form-deformation runs were repeated
 with it (the shape from the bar, the joint design from the bar, and the primary candidate
 continued).
 
@@ -270,6 +275,36 @@ continued).
 
 So the safety limits bind the trajectory, and the lattice's range binds the shape. The
 gradient is in place for a backend or a range where safety is what stops the shape.
+
+### Widening the lattice's range
+
+Two things held the free-form deformation's shape, neither of them a measured limit: the 6 mm
+bound on control-point displacement, and a penalty on the displacement gradient that used a
+norm reading 0.462 where the measured quantity (the spectral norm, bounded by 0.5 against
+element inversion) was 0.383. The displacement bound is now 12 mm, where the envelope and
+feature checks take over, and the penalty follows the spectral norm; the inversion bound of
+0.5 is unchanged. The safety gradient is the optimizer's default. The three runs were then
+repeated (`t6_*`):
+
+- **The geometry phase now does work**: +0.66 on the validation meshes in the joint run from
+  the bar (30.680 to 31.339) and +0.32 in the run continued from the candidate, against 0.000
+  in the earlier range.
+- **Neither joint design is inside every limit at 1.8 mm.** From the bar: 31.917 +- 0.181,
+  stretch 2.22 and 1.54 on two of six meshes. Continued from the candidate: 32.126 +- 0.321,
+  stretch 2.05 to 2.76 on all six. Both passed on their own three 2.5 mm meshes. The failure
+  is the local collapse at the mount edge that only the finer mesh resolves, which took the
+  neural and spline-section joint designs before. The continued design sits at a displacement
+  gradient of 0.499: the inversion bound is what holds it now.
+- **Shrinking the trajectory does not rescue the design from the bar** before it falls below
+  the candidate: at scales 0.98, 0.96, 0.94 and 0.92 it read 31.76, 31.61, 31.51 and 31.24 on
+  three 1.8 mm meshes each and was over the stretch limit every time (the repair was stopped
+  there).
+- **The shape alone came out no better**: 30.980 +- 0.014 against 31.011 and 31.113 for the
+  two shapes made in the earlier range.
+
+So the primary candidate is unchanged. The wider range buys information that the pointwise
+stretch limit at the mount edge then takes back; what would be needed is a shape phase that
+sees that limit on a mesh fine enough to resolve it.
 
 ### What was shown, and the control each claim survived
 
@@ -352,12 +387,20 @@ with their reconstruction.
   came out 0.05 to 0.06 apart between the two runs, as a shape and as a joint design: that is
   the only measure of run-to-run spread here, and differences of that size between designs
   that were each made once are not established.
-- Whether the free-form deformation could do better with a wider range. Its shape is held by
-  the 6 mm bound on control-point displacement, which has no measurement behind it (the
-  bound that was measured, a displacement gradient of at most 0.5 against element inversion,
-  is at 0.383 on the candidate). Widening it was not tried.
-- That steering the shape by the safety limits helps anywhere. The gradient is verified; on
-  the one backend it was run on, the safety limits were not what limited the shape.
+- A design from the widened free-form-deformation range that is inside every limit at
+  1.8 mm. The two joint designs made there read 0.3 to 0.6 above the candidate and break the
+  pointwise stretch limit at the mount edge; one of them, with its trajectory shrunk on
+  1.8 mm meshes, was still over the limit at a scale of 0.92, where it read 31.24, below the
+  candidate. Why their readings fall in two groups about 0.2 to 0.4 apart from mesh to mesh
+  was not examined.
+- That steering the shape by the safety limits helps. The gradient is verified and is now the
+  optimizer's default; no design made with it is both better than the candidate and inside
+  every limit.
+- The limits themselves. [`docs/silicone-40a-limits.md`](docs/silicone-40a-limits.md) is an
+  engineering estimate for Formlabs Silicone 40A from published data: it supports the stretch
+  limit of 1.5 and puts the peel and shear limits near 0.60 MPa (0.5 to 0.7, depending on the
+  adhesive), below the 0.65 used here and below the candidate's peel. It is not adopted in
+  the code and no bond was tested.
 - The primary candidate's peel margin: 0.009 MPa at 1.8 mm, on a measure that still rises
   with refinement, against an assumed limit.
 - The scatter at 1.8 mm. Every free-form-deformation design shows an occasional reading 0.1
@@ -405,8 +448,11 @@ control. It also prints the primary candidate's verdict against the bar and its
 manufacturability controls. Numbers move by a few hundredths between runs because the mesher
 is not reproducible.
 
-The committed designs are in [`assets/designs`](assets/designs) (`t4_*`, and `t5_*` for the
-runs steered by the safety gradient). To make them again (hours each on one RTX 4090; the
+The committed designs are in [`assets/designs`](assets/designs) (`t4_*`; `t5_*` for the
+runs steered by the safety gradient; `t6_*` for those in the widened range). The `t4_*` and
+`t5_*` designs were made with a 6 mm bound on control-point displacement and a tighter
+penalty on the displacement gradient, so the commands below no longer reproduce them: a run
+today works in the widened range. To make designs again (hours each on one RTX 4090; the
 table above took about a day and a half):
 
 ```bash
@@ -418,6 +464,7 @@ uv run python -m diff_mat_char.geometry_design.topology --joint                 
 uv run python -m diff_mat_char.geometry_design.designs --topology-solid shape            # its solid, repaired at 1.8 mm; also joint
 uv run python -m diff_mat_char.geometry_design.designs --backend ffd --mode shape --steered            # with the safety gradient; also joint
 uv run python -m diff_mat_char.geometry_design.designs --backend ffd --mode joint_continued --steered  # the primary candidate continued
+uv run python -m diff_mat_char.geometry_design.designs --backend ffd --mode joint --steered --tag t6   # saved as t6_...: the widened range
 uv run python -m diff_mat_char.geometry_design.designs --compare                         # every saved design, fresh meshes, two sizes
 uv run python -m diff_mat_char.geometry_design.designs --extend 6                        # more 1.8 mm meshes for the candidate and the bar
 uv run python -m diff_mat_char.geometry_design.designs --ablation                        # the table

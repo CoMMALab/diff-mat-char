@@ -175,7 +175,7 @@ def test_with_the_option_the_optimizers_merit_charges_the_smooth_usages_it_diffe
     control = geometry.optimize.load_controls(geometry.optimize.DESIGN_PATH)["optimized"]
     options = geometry.Options(edge_length=5.0, quadratic=True, updates=3, evaluations=4, equal_volume=True,
                                safety_gradient=True, safety_target=0.5)
-    assert not geometry.Options().safety_gradient  # the earlier behaviour is the default
+    assert geometry.Options().safety_gradient  # the default since the close of Thrust 5
     history = geometry.optimize_shape(backend, backend.bar(), control, options, log=lambda *_: None).history
     assert len(history) >= 2
     for row in history:

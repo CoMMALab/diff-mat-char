@@ -132,7 +132,7 @@ def test_the_checks_and_penalties_see_a_thin_or_oversized_design():
     assert value == 0.0 and np.all(np.isfinite(gradient))
     # Pull the two x faces together mid-span: the outer columns of control points move inwards.
     squeeze = np.zeros(BACKEND.shape)
-    # (8.5 mm each: past the 6 mm the range accepts, which alone keeps a squeezed wall at 8 mm.)
+    # (8.5 mm each: inside the 12 mm the range accepts; the feature check is what refuses it.)
     squeeze[0, :, :, 0], squeeze[-1, :, :, 0] = 8.5, -8.5
     squeeze[1, :, :, 0], squeeze[-2, :, :, 0] = 2.8, -2.8
     report = BACKEND.report(squeeze.reshape(-1))

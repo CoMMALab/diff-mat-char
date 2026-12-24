@@ -28,7 +28,7 @@ def test_the_bar_passes_every_control_and_a_squeezed_or_out_of_range_design_does
     assert bar["inside_every_control"]
     assert bar["controls"]["thinnest wall, mm"]["value"] == pytest.approx(20.0)
     far = backend.bar().reshape(backend.shape).copy()
-    far[..., 0] = 7.0  # every free control point 7 mm along x: out of the accepted range
+    far[..., 0] = 13.0  # every free control point 13 mm along x: out of the accepted range
     report = manufacture.controls(codesign.ShapeDesign(backend, far.reshape(-1), control), spacing=2.0)
     assert not report["inside_every_control"]
     assert not report["controls"]["largest control displacement, mm"]["inside"]

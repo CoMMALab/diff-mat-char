@@ -115,8 +115,10 @@ class Options:
     #: ``safety_gradient_weight * sum_m max(usage_m - target, 0)^2``, so the ascent direction
     #: knows what a step does to them. The level is the target on every mesh: with a gradient a
     #: mesh that starts above it is steered back, not stopped. The hard limits are still judged
-    #: with the exact measures, on the validation meshes.
-    safety_gradient: bool = False
+    #: with the exact measures, on the validation meshes. The default since the close of
+    #: Thrust 5 (the user's decision); ``False`` is the earlier behaviour, a charge on the
+    #: merit that no gradient carries.
+    safety_gradient: bool = True
     #: Set from a measurement (``docs/thrust5-progress.md``, step 4): at a usage of 1 the
     #: charge's gradient is as large as the merit's own, in the optimizer's metric.
     safety_gradient_weight: float = SAFETY_GRADIENT_WEIGHT

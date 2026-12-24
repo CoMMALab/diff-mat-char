@@ -171,6 +171,60 @@
    }
   },
   {
+   "design": "free-form deformation, joint, widened range",
+   "variables": 288,
+   "minutes": 178.77969634401768,
+   "sizes": {
+    "2.5": {
+     "mean": 31.83577664137913,
+     "sd": 0.1194709942731068,
+     "meshes": 5,
+     "feasible": true,
+     "gain": 1.2373161487512228,
+     "violations": []
+    },
+    "1.8": {
+     "mean": 31.916632460947227,
+     "sd": 0.18092667939459692,
+     "meshes": 6,
+     "feasible": false,
+     "gain": 1.2887077083065144,
+     "violations": [
+      "Fy 102.8",
+      "largest principal stretch 2.216"
+     ]
+    }
+   }
+  },
+  {
+   "design": "free-form deformation, joint, the primary candidate continued, widened range",
+   "variables": 288,
+   "minutes": 148.07476771551688,
+   "sizes": {
+    "2.5": {
+     "mean": 31.980465678164585,
+     "sd": 0.29218919763471635,
+     "meshes": 5,
+     "feasible": false,
+     "gain": 1.382005185536677,
+     "violations": [
+      "largest principal stretch 1.518"
+     ]
+    },
+    "1.8": {
+     "mean": 32.12614869652658,
+     "sd": 0.32138905547368773,
+     "meshes": 6,
+     "feasible": false,
+     "gain": 1.4982239438858649,
+     "violations": [
+      "Fy 104.5",
+      "largest principal stretch 2.760"
+     ]
+    }
+   }
+  },
+  {
    "design": "neural SDF, joint (abandoned)",
    "variables": 2273,
    "minutes": 193.6199299798153,

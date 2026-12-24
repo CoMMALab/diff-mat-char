@@ -556,3 +556,53 @@ Steps 0 to 6 are done and pushed on `thrust5-ffd-safety-adjoint`; diff-vbd is un
    the noise model.
 4. Not examined: what the occasional high reading at 1.8 mm is; the trajectory phase taking
    one 5 mm mesh's safety reading as the truth (it cost the continued run 0.7).
+
+## After the steps: the user's three decisions (2026-12-24)
+
+The user answered the questions above: (1) widen the range, yes; (2) the safety gradient as
+the default, yes; (3) research Formlabs Silicone 40A and estimate the limits.
+
+**Changes.**
+- `ffd.Range.displacement` 6 -> 12 mm. On the candidate 5.40 mm of control displacement moves
+  the surface 2.59 mm, so about 10 mm reaches the envelope's clearance; beyond that the
+  envelope and feature checks refuse a design.
+- A correction to the record above: the 6 mm bound was not alone in holding the shape. The
+  range penalty on the displacement gradient used the Frobenius norm, which read 0.462 on the
+  candidate (spectral norm 0.383; 4 of 875 quadrature points over the penalty's 0.45 edge).
+  It now uses the Schatten 8-norm (1 to 1.15 times the spectral norm). The bound itself, 0.5,
+  is the measured one and is unchanged. The candidate now carries zero range penalty.
+- `Options.safety_gradient` defaults to True. `designs.OPTIONS` (assessment, and how `t4_*`
+  were made) pins it False; `designs.STEERED` is the optimizing configuration.
+- `designs`: `--tag`, `WIDE = "t6"`, rows "..., wide range", `fine_repair(tag=)`.
+
+**Runs** (logs: `runs/t5logs/run6_*`, `ext6_*`, `linbox03/run6_*`, `ext6_*`, `fine6_joint.log`).
+| Design, widened range | run | 2.5 mm (5) | 1.8 mm (6) | inside |
+|---|---|---|---|---|
+| shape, from the bar | 111 min; own validation 30.973 +- 0.009 | 30.963 +- 0.003 | 30.980 +- 0.014 | yes |
+| joint, from the bar (linbox03) | 179 min; geometry phase 30.680 -> 31.339; own validation 31.752 +- 0.017 at scale 1 | 31.836 +- 0.119 | 31.917 +- 0.181 | NO: stretch 2.216, 1.535 on 2 of 6 at 1.8 mm |
+| joint, candidate continued | 148 min; geometry phase 31.479 -> 31.800; own validation 31.933 +- 0.107 after one shrink | 31.980 +- 0.292 | 32.126 +- 0.321 | NO: stretch 2.05 to 2.76 on 6 of 6 at 1.8 mm; 1.518 on 1 of 5 at 2.5 mm |
+
+- Continued design's controls: wall 17.65 mm, control displacement 8.58 mm, displacement
+  gradient 0.499 (bound 0.5), surface displacement 3.76 mm, envelope clearance 2.03 mm.
+- Repair of the from-the-bar joint design on 1.8 mm meshes (three each): scale 1.000 32.094
+  (sd 0.399), 0.980 31.764, 0.960 31.605, 0.941 31.512 (a stretch of 3.01 on one mesh), 0.922
+  31.236; over the stretch limit at every scale. Stopped there by hand: already below the
+  candidate's 31.519.
+- Readings of the from-the-bar design fall in two groups (about 31.75 and 31.95 to 32.17),
+  on meshes inside the limits too. Not examined.
+- **By the claim rule the primary candidate is unchanged.** The geometry phase now gains
+  0.32 to 0.66 where it gained 0.000; the gain is not inside the limits at 1.8 mm.
+
+**Checks.** The suite on this code: 340 passed, 5 skipped, the 9 known errors, 90 min
+(`runs/t5logs/suite_wide.log`). The clean-checkout demo was NOT rerun; the demo gained three
+rows and two claims.
+
+**Limits.** `docs/silicone-40a-limits.md` (commit `277ab02`): stretch 1.5 supported; peel and
+shear estimated at 0.60 MPa (0.5 to 0.7). Not adopted in the code. Open with the user: which
+adhesive and primer the rig uses; whether to adopt 0.60 and repair the candidate's trajectory
+(estimated cost 0.26 in log det).
+
+**What the next iteration must know.** `t4_*` and `t5_*` can no longer be reproduced by
+their commands (they were made in the 6 mm range). Joint designs keep failing the pointwise
+stretch limit at the mount edge at 1.8 mm after passing at 2.5 mm; the shape phase does not
+see that limit at a resolving mesh size.

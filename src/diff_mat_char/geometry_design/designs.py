@@ -42,14 +42,19 @@ BACKENDS = {
     "neural": lambda config: backends.NeuralSDF(config),
 }
 
-#: How every Thrust 4 design is optimized.
+#: How every design is assessed, and how the Thrust 4 designs (``t4_...``) were optimized: the
+#: shape phase charged for the safety measures with no gradient behind the charge.
 OPTIONS = geometry.Options(edge_length=5.0, quadratic=True, equal_volume=True, validation_meshes=3,
-                           validation_edge_length=2.5, validation_every=3)
+                           validation_edge_length=2.5, validation_every=3, safety_gradient=False)
 
 
-#: How the Thrust 5 designs are optimized: the same, with the shape phase steered by the gradient
-#: of the safety measures (``optimize_geometry.Options.safety_gradient``). Saved as ``t5_...``.
+#: How designs are optimized since Thrust 5: the same, with the shape phase steered by the
+#: gradient of the safety measures (``optimize_geometry.Options.safety_gradient``, now the
+#: optimizer's default). ``t5_...`` were made so inside the lattice's earlier range (6 mm);
+#: ``t6_...`` inside the range widened at the close of Thrust 5 (``WIDE``).
 STEERED = dataclasses.replace(OPTIONS, safety_gradient=True)
+#: Tag of the designs made in the widened free-form-deformation range.
+WIDE = "t6"
 #: Modes of the steered designs: the shape under the bar's best trajectory from the bar, the
 #: joint design from the bar, and the joint design continued from the primary candidate.
 STEERED_MODES = ("shape", "joint", "joint_continued")
@@ -163,7 +168,7 @@ def continued_design(options: geometry.Options = STEERED, *, trajectory_evaluati
 
 
 def fine_repair(name: str, options: geometry.Options = OPTIONS, *, edge_length: float = 1.8, shrink: float = 0.98,
-                attempts: int = 12, log=print):
+                attempts: int = 12, log=print, tag: str = "t4"):
     """Backend ``name``'s joint design with its trajectory repaired on fresh meshes of the
     finer reporting size.
 
@@ -172,7 +177,7 @@ def fine_repair(name: str, options: geometry.Options = OPTIONS, *, edge_length: 
     mesh does not see (measured for the neural and spline-section joint designs). This is
     the same repair, on the meshes that count; the shape is not touched.
     """
-    shape = codesign.load_shape(design_path(name, "joint"), sdf.SDFConfig())
+    shape = codesign.load_shape(design_path(name, "joint", tag), sdf.SDFConfig())
     fine = dataclasses.replace(options, validation_edge_length=edge_length)
     started = time.perf_counter()
     control, found, shrinks = repair(shape.backend, shape.design, shape.control, fine, shrink=shrink,
@@ -268,6 +273,9 @@ def saved_designs() -> dict[str, codesign.ShapeDesign]:
         for mode in STEERED_MODES:
             if design_path(name, mode, "t5").exists():
                 out[f"{name}, {mode}, steered"] = codesign.load_shape(design_path(name, mode, "t5"), config)
+        for mode in (*STEERED_MODES, "joint_fine"):
+            if design_path(name, mode, WIDE).exists():
+                out[f"{name}, {mode}, wide range"] = codesign.load_shape(design_path(name, mode, WIDE), config)
     if any(solid_path(mode).exists() for mode in TOPOLOGY_MODES):
         from diff_mat_char.geometry_design import solid
 
@@ -350,6 +358,9 @@ ABLATION_ROWS = (
     ("free-form deformation, joint, re-run with the safety gradient", "ffd, joint, steered", "t5_ffd_joint.json"),
     ("free-form deformation, joint, the primary candidate continued", "ffd, joint_continued, steered",
      "t5_ffd_joint_continued.json"),
+    ("free-form deformation, joint, widened range", "ffd, joint, wide range", "t6_ffd_joint.json"),
+    ("free-form deformation, joint, the primary candidate continued, widened range", "ffd, joint_continued, wide range",
+     "t6_ffd_joint_continued.json"),
     ("neural SDF, joint (abandoned)", "neural, joint", "t4_neural_joint.json"),
     ("topology solid, fixed trajectory", "topology, shape", "t4_topology_solid.json"),
     ("topology solid, joint", "topology, joint", "t4_topology_joint_solid.json"),
@@ -428,6 +439,8 @@ def main() -> None:
                              "joint_continued (with --steered): the primary candidate continued")
     parser.add_argument("--steered", action="store_true",
                         help="steer the shape phase by the gradient of the safety measures; saved as t5_...")
+    parser.add_argument("--tag", help="prefix of the saved files (default: t5 with --steered, else t4); "
+                                      f"{WIDE} is the widened free-form-deformation range")
     parser.add_argument("--names", nargs="*", help="designs for --extend, as the comparison names them")
     parser.add_argument("--evaluations", type=int, default=40, help="shape evaluations (shape mode)")
     parser.add_argument("--rounds", type=int, default=1)
@@ -467,6 +480,7 @@ def main() -> None:
         print(f"wrote {BAR_TRAJECTORY}: validation log det {record['validation']['mean']:.3f}")
     elif args.backend:
         tag, options = ("t5", STEERED) if args.steered else ("t4", OPTIONS)
+        tag = args.tag or tag
         path = design_path(args.backend, args.mode, tag)
 
         def checkpoint(current, phases):
@@ -475,7 +489,7 @@ def main() -> None:
         if args.mode == "shape":
             shape, record = shape_design(args.backend, options, evaluations=args.evaluations, tag=tag)
         elif args.mode == "joint_fine":
-            shape, record = fine_repair(args.backend)
+            shape, record = fine_repair(args.backend, tag=tag)
         elif args.mode == "joint_continued":
             if not args.steered or f"{args.backend}, joint" != PRIMARY:
                 parser.error("joint_continued continues the primary candidate: --backend ffd --steered")

@@ -11,7 +11,7 @@
   },
   "largest control displacement, mm": {
    "value": 5.404921269157895,
-   "limit": "<= 6",
+   "limit": "<= 12",
    "inside": true
   },
   "largest displacement gradient": {

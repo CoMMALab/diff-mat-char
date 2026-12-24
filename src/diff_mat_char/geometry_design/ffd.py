@@ -49,7 +49,12 @@ class Lattice:
 class Range:
     """The designs the backend accepts."""
 
-    displacement: float = 6.0  # mm, of any control point, any component
+    #: mm, of any control point, any component. Not an inversion bound (``gradient`` is) and not
+    #: a geometric one: on the primary candidate 5.40 mm of control displacement moves the
+    #: surface 2.59 mm, so about 10.4 mm reaches the envelope's 5 mm clearance, and from there
+    #: the envelope and feature checks are what refuse a design. Was 6 mm until Thrust 5, with
+    #: no measurement behind it (``docs/thrust5-progress.md``, "After the steps").
+    displacement: float = 12.0
     #: Largest size (spectral norm) of the displacement gradient anywhere in the bar. Below 1
     #: the continuous map cannot invert; the bound is lower because straight-edged elements
     #: stop following the map earlier (measured: see ``docs/thrust4-progress.md``, step 4).
@@ -237,7 +242,13 @@ class FreeFormDeformation(backends.MapBackend):
             thin = sum(jnp.mean(relu(feature - jnp.sqrt(jnp.sum((second - first) ** 2, axis=1) + 1e-12)) ** 2)
                        for first, second in faces)
             gradients = self._gradients(self._quadrature[0], design)
-            size = jnp.sqrt(jnp.sum(gradients * gradients, axis=(1, 2)) + 1e-12)  # Frobenius: above the spectral norm
+            # A smooth stand-in for the spectral norm the range is stated in: the Schatten 8-norm,
+            # between 1 and 3^(1/8) = 1.15 times it. (The Frobenius norm used until Thrust 5 reads
+            # up to 1.73 times it: 0.462 on the primary candidate, whose spectral norm is 0.383,
+            # so the penalty acted well inside the accepted range.)
+            squared = jnp.einsum("nki,nkj->nij", gradients, gradients)
+            fourth = squared @ squared
+            size = (jnp.einsum("nij,nji->n", fourth, fourth) + 1e-24) ** 0.125
             edge = (jnp.mean(relu(size - 0.9 * accepted.gradient) ** 2)
                     + jnp.mean(relu(jnp.abs(design) - 0.9 * accepted.displacement) ** 2))
             return (options.volume_weight * band + options.envelope_weight * envelope
