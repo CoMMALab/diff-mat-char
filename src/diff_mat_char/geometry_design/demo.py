@@ -62,13 +62,16 @@ ROWS = (
     ("neural, shape", "neural SDF, shape only"),
     ("sections, joint", "spline sections, joint"),
     ("ffd, joint", "free-form deformation, joint (primary candidate)"),
+    ("ffd, shape, steered", "free-form deformation, shape only, re-run with the safety gradient"),
+    ("ffd, joint, steered", "free-form deformation, joint, re-run with the safety gradient"),
+    ("ffd, joint_continued, steered", "free-form deformation, joint, the primary candidate continued"),
     ("neural, joint", "neural SDF, joint (abandoned)"),
     (CONTROL, "bar, reconstructed from its density field (control)"),
     ("topology, shape", "density, shape only, as a solid"),
     ("topology, joint", "density, joint, as a solid"),
     ("topology, joint_repaired", "density, joint, as a solid, trajectory shrunk"),
 )
-SHAPE_ONLY = ("sections, shape", "ffd, shape", "neural, shape")
+SHAPE_ONLY = ("sections, shape", "ffd, shape", "neural, shape", "ffd, shape, steered")
 CONTROLS = ("volume", "mounts", "geometry", "rig", "stretch", "safety")
 
 
@@ -170,6 +173,13 @@ def claims(results: dict) -> list[tuple[str, bool, str]]:
     for backend in ("sections", "ffd", "neural"):
         add(f"the joint design beats the bar under its best trajectory ({backend})", f"{backend}, joint", BAR_BEST)
         add(f"the joint design beats the shape alone ({backend})", f"{backend}, joint", f"{backend}, shape")
+    # Thrust 5: the free-form-deformation designs made again with the shape phase steered by the
+    # gradient of the safety measures, against the primary candidate.
+    add("the joint design re-run with the safety gradient beats the primary candidate", "ffd, joint, steered", designs.PRIMARY)
+    add("the primary candidate continued with the safety gradient beats the primary candidate",
+        "ffd, joint_continued, steered", designs.PRIMARY)
+    add("the shape re-run with the safety gradient beats the earlier shape under the same trajectory",
+        "ffd, shape, steered", "ffd, shape")
     for mode in ("shape", "joint", "joint_repaired"):
         add(f"the density design's solid beats the bar ({mode})", f"topology, {mode}", BAR_BEST)
         add(f"the density design's solid beats the reconstructed bar ({mode})", f"topology, {mode}", CONTROL)

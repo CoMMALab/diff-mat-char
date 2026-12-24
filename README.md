@@ -150,8 +150,9 @@ validation logic are shared.
   marked, not quoted as a result.
 - **Quadratic tetrahedra, fresh meshes.** Linear tets lock at nu = 0.45 and are used for no
   number here. Designs are optimized on a 5 mm mesh; every reported number is a mean and
-  standard deviation over meshes the optimizer never saw: five at 2.5 mm and three at
-  1.8 mm.
+  standard deviation over meshes the optimizer never saw: five at 2.5 mm and at least three
+  at 1.8 mm (six or more for the bar under its best trajectory, the primary candidate and
+  every design compared with it; the count is in the table).
 - **A density design counts only as its solid.** Intermediate density cannot be made. The
   density field is thresholded to the bar's volume, its surface extracted and meshed
   conformingly ([`solid.py`](src/diff_mat_char/geometry_design/solid.py)), and that solid is
@@ -160,43 +161,130 @@ validation logic are shared.
 
 ### Results
 
-log det of the Fisher information; +- is the standard deviation over fresh meshes. "Gain" is
-over the bar under its best trajectory at 1.8 mm. Record:
-[`assets/designs/t4_comparison.json`](assets/designs/t4_comparison.json) and
+log det of the Fisher information; +- is the standard deviation over fresh meshes, the number
+of 1.8 mm meshes is in brackets. "Gain" is over the bar under its best trajectory at 1.8 mm.
+Record: [`assets/designs/t4_comparison.json`](assets/designs/t4_comparison.json) and
 [`docs/figures/thrust4_ablation.json`](docs/figures/thrust4_ablation.json).
 
-| Design | Variables | 2.5 mm (5 meshes) | 1.8 mm (3 meshes) | Gain | Inside every limit |
+| Design | Variables | 2.5 mm (5 meshes) | 1.8 mm | Gain | Inside every limit |
 |---|---|---|---|---|---|
-| Bar, Thrust 1's trajectory | 0 | 28.433 +- 0.007 | 28.426 +- 0.051 | -2.21 | yes |
-| Bar, its best trajectory | 0 | 30.599 +- 0.003 | 30.632 +- 0.001 | 0 | yes |
-| Spline sections, shape only | 40 | 30.989 +- 0.012 | 31.004 +- 0.007 | +0.37 | yes |
-| Free-form deformation, shape only | 288 | 30.992 +- 0.007 | 31.006 +- 0.016 | +0.37 | yes |
-| Neural SDF, shape only | 2,273 | 31.299 +- 0.016 | 31.296 +- 0.014 | +0.66 | yes |
-| Spline sections, joint | 40 | 31.252 +- 0.007 | 31.273 +- 0.013 | +0.64 | marginal: stretch 1.511 on 1 of 7 meshes at 1.8 mm, 1.502 on 1 of 7 at 2.5 mm |
-| **Free-form deformation, joint** | 288 | **31.463 +- 0.005** | **31.531 +- 0.077** | **+0.90** | yes |
-| Neural SDF, joint | 2,273 | 31.933 +- 0.033 | 32.397 +- 0.413 | | **no**: stretch 2.0 to 2.4 at 1.8 mm |
-| Bar, reconstructed from its density field (control) | 0 | 30.533 +- 0.015 | 30.509 +- 0.032 | -0.12 | yes |
-| Density, shape only, as a solid | 2,592 | 30.589 +- 0.040 | 30.620 +- 0.063 | -0.01 | marginal: stretch 1.574 on 1 of 6 meshes at 1.8 mm |
-| Density, joint, as a solid | 2,592 | 30.747 +- 0.036 | 30.851 +- 0.147 | | **no**: stretch 1.51 to 1.60 on 5 of 8 fresh meshes |
-| Density, joint, as a solid, trajectory shrunk to 0.96 | 2,592 | 30.387 +- 0.017 | 30.456 +- 0.060 | -0.18 | **no**: stretch 1.59 on 2 of 5 meshes at 2.5 mm |
+| Bar, Thrust 1's trajectory | 0 | 28.433 +- 0.007 | 28.426 +- 0.051 (3) | -2.20 | yes |
+| Bar, its best trajectory | 0 | 30.598 +- 0.003 | 30.628 +- 0.004 (6) | 0 | yes |
+| Spline sections, shape only | 40 | 30.989 +- 0.012 | 31.004 +- 0.007 (3) | +0.38 | yes |
+| Free-form deformation, shape only | 288 | 30.992 +- 0.006 | 31.011 +- 0.021 (6) | +0.38 | yes |
+| Free-form deformation, shape only, made again | 288 | 31.056 +- 0.010 | 31.113 +- 0.111 (8) | +0.49 | yes |
+| Neural SDF, shape only | 2,273 | 31.299 +- 0.016 | 31.296 +- 0.014 (3) | +0.67 | yes |
+| Spline sections, joint | 40 | 31.252 +- 0.007 | 31.273 +- 0.013 (3) | +0.64 | marginal: stretch 1.511 on 1 of 7 meshes at 1.8 mm, 1.502 on 1 of 7 at 2.5 mm |
+| **Free-form deformation, joint: the primary candidate** | 288 | **31.463 +- 0.005** | **31.519 +- 0.056 (6)** | **+0.89** | yes, on all 11 meshes |
+| Free-form deformation, joint, made again | 288 | 31.523 +- 0.006 | 31.571 +- 0.069 (9) | | **no**: stretch 1.594 on 1 of 9 meshes at 1.8 mm |
+| Free-form deformation, joint, the primary candidate continued | 288 | 30.781 +- 0.005 | 30.796 +- 0.008 (6) | +0.17 | yes |
+| Neural SDF, joint | 2,273 | 31.933 +- 0.033 | 32.397 +- 0.413 (3) | | **no**: stretch 2.0 to 2.4 at 1.8 mm |
+| Bar, reconstructed from its density field (control) | 0 | 30.533 +- 0.015 | 30.509 +- 0.032 (3) | -0.12 | yes |
+| Density, shape only, as a solid | 2,592 | 30.589 +- 0.040 | 30.620 +- 0.063 (3) | -0.01 | marginal: stretch 1.574 on 1 of 6 meshes at 1.8 mm |
+| Density, joint, as a solid | 2,592 | 30.747 +- 0.036 | 30.851 +- 0.147 (3) | | **no**: stretch 1.51 to 1.60 on 5 of 8 fresh meshes |
+| Density, joint, as a solid, trajectory shrunk to 0.96 | 2,592 | 30.387 +- 0.017 | 30.456 +- 0.060 (3) | -0.17 | **no**: stretch 1.59 on 2 of 5 meshes at 2.5 mm |
 
 "Shape only" is the shape under the bar's best trajectory; "joint" is shape and trajectory
-optimized together by alternation.
+optimized together by alternation. "Made again" and "continued" are the runs with the shape
+phase steered by the gradient of the safety limits ([below](#steering-the-shape-by-the-safety-limits)).
+
+### The primary candidate
+
+The free-form-deformation joint design
+([`assets/designs/t4_ffd_joint.npz`](assets/designs/t4_ffd_joint.npz), `designs.PRIMARY`) is
+the design to build: the highest log det among the designs that are inside every limit on
+every mesh on record. Over six fresh 1.8 mm meshes it reads 31.519 +- 0.056 against the bar's
+30.628 +- 0.004; its lowest reading clears the bar's highest by 0.85. Its margins on those 11
+meshes: pointwise stretch 1.44 to 1.47 (limit 1.5), averaged stretch 1.43 (1.5), shear 0.59 to
+0.63 MPa (0.65), and **peel 0.615 to 0.641 MPa (0.65): 98.6% of the limit at 1.8 mm**, the
+tightest. Peel still rises by about 3.6% per mesh refinement, so on a finer mesh this design
+would probably read over 0.65; that limit has no bond-strength data behind it.
+
+Its surface, as the bar's surface carried by the design's map (57,600 triangles, mm, z along
+the bar), is [`assets/designs/primary_candidate.stl`](assets/designs/primary_candidate.stl),
+with the fixture trajectory and the measured controls beside it
+(`.trajectory.json`, `.report.json`; [`manufacture.py`](src/diff_mat_char/geometry_design/manufacture.py)):
+
+| Control | Measured | Limit |
+|---|---|---|
+| Thinnest wall | 19.28 mm | at least 4 mm |
+| Largest control-point displacement | 5.40 mm | at most 6 mm (the backend's range) |
+| Largest displacement gradient | 0.383 | at most 0.5 (the backend's range) |
+| Largest surface displacement | 2.59 mm | reported |
+| Clearance to the 30 x 30 mm envelope | 2.95 mm | at least 0 |
+| Volume enclosed by the exported surface | 1.000005 of the bar's | within 0.5% |
+| Motion of the mounting zones | 0 | 0 |
+| Smallest determinant of the map | 0.735 | above 0: one body, no fold |
+| Open edges of the exported surface | 0 | 0: closed |
+
+It is a gentle shape: the section is bent and sheared along the span by at most 2.6 mm and no
+wall is thinner than 19.3 of the bar's 20 mm. Not measured: curvature, draft or parting for
+moulding, and how much information is lost to manufacturing error.
+
+### Steering the shape by the safety limits
+
+The averaged stretch and the peel and shear tractions on the bonded faces are hard maxima
+over elements, face nodes and time steps, so until now the shape optimizer could only be
+charged for them after a trial, without a gradient.
+[`safety_gradient.py`](src/diff_mat_char/geometry_design/safety_gradient.py) writes each as a
+smooth maximum (a log-sum-exp) with derivatives in the deformed states and in the rest
+positions, and the existing cost hook of the information adjoint carries them to the design
+variables; nothing in the solver changed. With `Options.safety_gradient` the shape phase
+charges these smooth measures beyond 90% of each limit inside the objective it
+differentiates. The hard limits are still judged with the exact measures on fresh meshes.
+
+What was checked:
+
+- **The smooth maximum sits 0.013 to 0.022 of a limit above the exact one**, on the bar and
+  on the primary candidate, at 5 and 2.5 mm alike (sharpness 160, chosen from that
+  measurement). It never reads below the exact maximum.
+- **The averaging neighbourhoods can be frozen per mesh.** Rebuilding them after up to 1 mm
+  of boundary motion changes the smooth stretch by at most 8e-9, because the stretch peaks at
+  the mount edge, which no design moves.
+- **The derivative is right.** Against finite differences of full rollouts, pulled back to
+  the 288 lattice variables, the three measures agree to 4.4e-6 or better on the bar and on
+  the candidate's shape (the information gradient's own test allows 2e-4). Along the
+  optimizer's own steps the predicted and realized changes agree to the digits recorded.
+- **The weight comes from a measurement**: the information gradient is 4 to 7 times the size
+  of each safety measure's, so a weight of 30 makes the charge's gradient as large as the
+  information's when a measure reaches its limit.
+
+What it did to the designs: **nothing.** The three free-form-deformation runs were repeated
+with it (the shape from the bar, the joint design from the bar, and the primary candidate
+continued).
+
+- The geometry phase of both joint runs gained 0.000 (0.02 without the gradient). In every
+  geometry phase the trials were turned back by the lattice's own range, a bound of 6 mm on
+  control-point displacement that the candidate sits against at 5.40 mm, not by a safety
+  limit; in the run from the bar the safety measures were below 90% of their limits the whole
+  time, so the charge and its gradient were zero.
+- The joint design made again reads 0.05 to 0.06 above the candidate at both mesh sizes, and
+  is over the pointwise stretch limit on one of its nine 1.8 mm meshes (1.594), so it does
+  not replace it. The shape made again reads 0.06 above the earlier shape at 2.5 mm. Neither
+  difference is the gradient's doing: these are two runs of one procedure on different
+  meshes, and 0.05 to 0.06 is its run-to-run spread.
+- The candidate continued came out 0.7 lower: its geometry phase kept nothing, and its
+  trajectory phase, working on one 5 mm mesh that read the candidate's own trajectory 7% over
+  the shear limit, pulled the trajectory back. Two 5 mm meshes of that one design read 0.90
+  and 0.98 of a limit.
+
+So the safety limits bind the trajectory, and the lattice's range binds the shape. The
+gradient is in place for a backend or a range where safety is what stops the shape.
 
 ### What was shown, and the control each claim survived
 
 1. **A designed shape is more informative than the bar under the same trajectory, at equal
-   volume.** All three shape backends, both mesh sizes, inside every limit: +0.37 (spline
-   sections), +0.37 (free-form deformation), +0.66 (neural SDF) against mesh scatter of
-   0.001 to 0.016. Controls survived: equal volume; quadratic elements; fresh meshes at two
+   volume.** All three shape backends, both mesh sizes, inside every limit: +0.38 (spline
+   sections), +0.38 (free-form deformation), +0.67 (neural SDF) against mesh scatter of
+   0.004 to 0.021. Controls survived: equal volume; quadratic elements; fresh meshes at two
    sizes; the averaged stretch and bonded-face limits.
 2. **A joint design is more informative than the best trajectory on the bar and than the
-   shape alone, for the free-form-deformation backend.** +0.90 over the bar's best trajectory
-   and +0.53 over its own shape under that trajectory, at 1.8 mm, with margin on the stretch
-   limit (1.46 to 1.47). Same controls. Nearly all of the joint gain over the shape alone
-   comes from re-optimizing the trajectory for the shape.
+   shape alone, for the free-form-deformation backend.** +0.89 over the bar's best trajectory
+   and +0.51 over its own shape under that trajectory, at 1.8 mm (six meshes each), with
+   margin on the stretch limit (1.44 to 1.47). Same controls. Nearly all of the joint gain
+   over the shape alone comes from re-optimizing the trajectory for the shape.
 3. **Forty spline variables do as well as 288 lattice variables for the shape alone**
-   (30.989 +- 0.012 against 30.992 +- 0.007). As joint designs the lattice is 0.21 to 0.26
+   (30.989 +- 0.012 against 30.992 +- 0.006). As joint designs the lattice is 0.21 to 0.25
    ahead and keeps margin on the stretch limit where the spline design has none.
 4. **The neural SDF earns its place as a shape, and only there.** Its shape under the bar's
    trajectory is 0.3 ahead of both other backends, outside the noise.
@@ -204,8 +292,8 @@ optimized together by alternation.
 ### Which representation earns its place
 
 Per unit of complexity the spline sections give the most: 40 variables buy +0.64 as a joint
-design (+0.37 as a shape), and the free-form deformation's 288 buy +0.90 (+0.37). The
-lattice's extra 248 variables are worth nothing for the shape alone and 0.21 to 0.26 for the
+design (+0.38 as a shape), and the free-form deformation's 288 buy +0.89 (+0.38). The
+lattice's extra 248 variables are worth nothing for the shape alone and 0.21 to 0.25 for the
 joint design, with margin on the stretch limit that the spline design lacks: the
 free-form-deformation joint design is the one to build. The neural SDF's 2,273 weights buy
 0.3 more as a shape and nothing usable as a joint design; the density field's 2,592
@@ -235,7 +323,7 @@ with their reconstruction.
   - The fixed-trajectory solid is level with the bar (-0.01, inside its mesh scatter of
     0.04 to 0.06) and sits on the stretch limit (over it on 1 of 6 meshes at 1.8 mm).
   - The joint solid is 0.15 to 0.22 above the bar but over the stretch limit on 5 of 8 fresh
-    meshes; with its trajectory shrunk by 4% it is 0.18 to 0.21 below the bar and still over
+    meshes; with its trajectory shrunk by 4% it is 0.17 to 0.21 below the bar and still over
     the limit on 2 of 5 meshes at 2.5 mm. Neither version is a result.
   - The two fields are nearly the bar (the joint field differs from the fixed-trajectory one
     in one element of 3,456). The density-model gain comes from the 2% of near-threshold
@@ -259,15 +347,32 @@ with their reconstruction.
   deferred.
 - nu = 0.49. log det is not mesh-converged there with either element; everything here is at
   0.45.
-- Global optimality. Each design is one run from the bar; the shape gradient's linear range
-  is short (under 0.5 mm of boundary motion), and the optimizers are local.
+- Global optimality. The optimizers are local and the shape gradient's linear range is short
+  (under 0.5 mm of boundary motion). The one design made twice, the free-form deformation,
+  came out 0.05 to 0.06 apart between the two runs, as a shape and as a joint design: that is
+  the only measure of run-to-run spread here, and differences of that size between designs
+  that were each made once are not established.
+- Whether the free-form deformation could do better with a wider range. Its shape is held by
+  the 6 mm bound on control-point displacement, which has no measurement behind it (the
+  bound that was measured, a displacement gradient of at most 0.5 against element inversion,
+  is at 0.383 on the candidate). Widening it was not tried.
+- That steering the shape by the safety limits helps anywhere. The gradient is verified; on
+  the one backend it was run on, the safety limits were not what limited the shape.
+- The primary candidate's peel margin: 0.009 MPa at 1.8 mm, on a measure that still rises
+  with refinement, against an assumed limit.
+- The scatter at 1.8 mm. Every free-form-deformation design shows an occasional reading 0.1
+  to 0.3 above the rest (one in six to nine meshes), which is most of its standard
+  deviation there; one of them came with a stretch over the limit. Its cause was not
+  examined.
 - A neural SDF joint design with its trajectory re-optimized under 1.8 mm validation: not
   attempted.
 - That density-based topology optimization cannot help here. What was shown is that this
   formulation did not, and that its density model was not a usable predictor of the solid.
-- Three or five meshes do not certify a design that sits on a pointwise limit: two repairs
-  passed on their three meshes and the next fresh meshes read over the stretch limit. The
-  pointwise stretch at the mount edge is not mesh-converged.
+- A handful of meshes does not certify a design against a pointwise limit: two repairs
+  passed on their three meshes and the next fresh meshes read over the stretch limit, and
+  the free-form-deformation joint design made again passed 13 of its 14 meshes.
+  The pointwise stretch at the mount edge is not mesh-converged. The primary candidate has
+  passed 11.
 - Not attempted at all: classical level-set evolution with topological derivatives;
   unfitted or SDF-native mechanics; physical experiments.
 
@@ -293,11 +398,16 @@ every limit on every mesh of the committed comparison, and its lowest log det cl
 other's highest by twice the mesh scatter on record for the two. It writes
 `runs/geometry_design_demo/geometry_design_demo.json`. Expect FAIL where this section reports
 a failure: the density designs against the bar, the neural SDF and spline-section joint designs
-(outside the stretch limit on record), and at 1.8 mm the neural SDF joint design's stretch
-control. Numbers move by a few hundredths between runs because the mesher is not reproducible.
+(outside the stretch limit on record), the free-form-deformation joint design made again
+against the primary candidate (outside the stretch limit on record) and the candidate
+continued against the candidate (lower), and at 1.8 mm the neural SDF joint design's stretch
+control. It also prints the primary candidate's verdict against the bar and its
+manufacturability controls. Numbers move by a few hundredths between runs because the mesher
+is not reproducible.
 
-The committed designs are in [`assets/designs`](assets/designs) (`t4_*`). To make them again
-(hours each on one RTX 4090; the table above took about a day):
+The committed designs are in [`assets/designs`](assets/designs) (`t4_*`, and `t5_*` for the
+runs steered by the safety gradient). To make them again (hours each on one RTX 4090; the
+table above took about a day and a half):
 
 ```bash
 uv run python -m diff_mat_char.geometry_design.designs --bar-trajectory                  # the bar's best trajectory
@@ -306,8 +416,13 @@ uv run python -m diff_mat_char.geometry_design.designs --backend ffd --mode join
 uv run python -m diff_mat_char.geometry_design.topology                                  # the density field
 uv run python -m diff_mat_char.geometry_design.topology --joint                          # ... alternated with the trajectory
 uv run python -m diff_mat_char.geometry_design.designs --topology-solid shape            # its solid, repaired at 1.8 mm; also joint
+uv run python -m diff_mat_char.geometry_design.designs --backend ffd --mode shape --steered            # with the safety gradient; also joint
+uv run python -m diff_mat_char.geometry_design.designs --backend ffd --mode joint_continued --steered  # the primary candidate continued
 uv run python -m diff_mat_char.geometry_design.designs --compare                         # every saved design, fresh meshes, two sizes
+uv run python -m diff_mat_char.geometry_design.designs --extend 6                        # more 1.8 mm meshes for the candidate and the bar
 uv run python -m diff_mat_char.geometry_design.designs --ablation                        # the table
+uv run python -m diff_mat_char.geometry_design.manufacture                               # the candidate's surface, trajectory and controls (no GPU)
+uv run python -m diff_mat_char.geometry_design.safety_gradient --gap --freezing          # the two measurements behind the smooth safety measures
 ```
 
 Blender animations of the bar, the spline-section and free-form-deformation designs and the
@@ -318,7 +433,8 @@ uv run python -m diff_mat_char.geometry_design.animate --thrust4 --out runs/thru
 ```
 
 How each piece was checked, with numbers, is in
-[`docs/thrust4-progress.md`](docs/thrust4-progress.md) (this section),
+[`docs/thrust5-progress.md`](docs/thrust5-progress.md) (the primary candidate and the safety
+gradient), [`docs/thrust4-progress.md`](docs/thrust4-progress.md) (the backends and the table),
 [`docs/thrust3-progress.md`](docs/thrust3-progress.md) (the objective: element choice, mesh
 convergence, the gradient under remeshing) and
 [`docs/thrust2-progress.md`](docs/thrust2-progress.md) (the first neural-SDF co-design).
