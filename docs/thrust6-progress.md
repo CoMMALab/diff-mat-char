@@ -434,3 +434,32 @@ second equilibrium at a stretch of 0.3 with either rule. 4 passed (with the 3 of
 
     uv run python -m diff_mat_char.geometry_design.element_audit --threshold 2 4 6 8
     uv run python -m diff_mat_char.geometry_design.element_audit --patch runs/thrust6/diagnose/ffd_joint_rigid_bond/2.5/mesh_002.npz --step 100 --start-step 60
+
+### 2d. The literature values, checked (2026-12-25)
+
+For an incompressible neo-Hookean half-space (web search, 2026-12-25):
+
+| Instability | Plane strain | Uniaxial compression | Equibiaxial |
+|---|---|---|---|
+| wrinkling (Biot 1963, linear perturbation), stretch | 0.54 (strain 0.456) | 0.44 | 0.66 |
+| creasing (Gent and Cho, experiment; Hong, Zhao and Suo 2009; Hohlfeld and Mahadevan), stretch | 0.65 (strain 0.35) | 0.56 (strain 0.44) | - |
+
+Creasing is the one seen in experiments; it is a finite-amplitude instability that a linear
+stability analysis (and a smooth finite-element solution without self-contact and without an
+imperfection) does not find, which is why the discrete threshold of 2b tends to the wrinkling
+value and not to the creasing one. Sources:
+Hong, Zhao, Suo, "Formation of creases on the surfaces of elastomers and gels"
+(http://zhao.mit.edu/wp-content/uploads/2019/01/24.pdf); the Harvard thesis "Mechanical
+Instabilities of Soft Materials: Creases, Wrinkles, Folds..."
+(https://dash.harvard.edu/bitstreams/2c82aaaa-aac0-434c-b889-4a98a9249d86/download); "Wrinkle
+surface instability of an inhomogeneous elastic block with graded stiffness"
+(https://royalsocietypublishing.org/rspa/article/473/2200/20160882/79895/); the review
+"Mechanical Instabilities: From Failure Mechanism to Functionality"
+(https://zhaolab.stanford.edu/sites/g/files/sbiybj21256/files/media/file/mechanical-instabilities-reviewpaper.pdf).
+
+Against these: the bar reads 0.62 in its designable part (just past the plane-strain
+creasing value, above every wrinkling value), the primary candidate 0.41 to 0.47, the
+rigid-bond design 0.31. These are pointwise node values next to a clamped zone, where the
+strain concentrates, so they overstate the compression of the surface at the scale of a
+crease; a compression measure for the design problem has to be averaged the way the stretch
+is (Step 4), and its limit is a decision for the user.
