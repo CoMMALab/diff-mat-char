@@ -496,3 +496,8 @@ Not yet done: the measure as code in `safety.py` and `diagnose.py`, its smooth f
 gradient, its convergence over all sizes (5 to 1.8 mm), and the limit value (a decision for
 the user; the candidates are the creasing stretch 0.65 and the wrinkling stretch 0.54, on
 the 5 mm average).
+
+Addendum to 2b (same block, Poisson ratio 0.499 instead of 0.45): no threshold above 0.4 with
+two elements through the height, 0.472 with four, 0.487 with six. The nearly incompressible
+block is stable to deeper compression at a given mesh and approaches its limit more slowly;
+the trend with refinement is the same.
