@@ -383,3 +383,39 @@ limit now has a physical basis as well as a numerical one.
 Next in Step 2: a block with a free surface under plane-strain compression, critical stretch
 with each rule and at several mesh sizes against the Biot value; then the patch tests the
 brief lists, and the re-solve tool committed with a regression test.
+
+### 2b. A block with a free surface under plane-strain compression (2026-12-25)
+
+Scratch script, CPU, float64. A block 2 x 1 (length x height) of ten-node elements (cubes
+split into six), n elements through the height: ends prescribed in x and sliding, bottom
+held in z and sliding, plane strain in y, top free. The homogeneous compressed state
+satisfies every condition. The smallest eigenvalue of the energy Hessian at that state, over
+the free degrees of freedom, changes sign at a critical stretch (at the homogeneous state
+the Hessian's integrand is of degree 2, so the 4-point rule is exact and the threshold does
+not depend on the rule):
+
+| Elements through the height | Elements | Critical stretch |
+|---|---|---|
+| 2 | 48 | 0.469 |
+| 4 | 192 | 0.514 |
+| 6 | 432 | 0.526 |
+| 8 | 768 | 0.530 |
+
+- The threshold rises toward about 0.53 to 0.54 as the mesh is refined. The classical
+  surface (Biot) instability of an incompressible neo-Hookean half-space in plane strain is
+  at 0.544 (from memory; this material is compressible, nu 0.45, and the stable form, so
+  the limit need not coincide).
+- **A coarser mesh is stable to deeper compression than a finer one.** That is the pattern
+  in the specimen: 2 of 10 meshes collapse at 2.5 mm, 5 of 5 at 1.8 mm.
+- Past the threshold (0.01 to 0.08 below it), following the unstable direction, both rules
+  go to a state far from the homogeneous one (node displacements of several element sizes,
+  energy 26 to 62% of the homogeneous value) with elements at or past inversion; the 4-point
+  rule inverts elements in 4 of 6 cases, the 32-point rule in 2 of 6. Neither rule yields a
+  mesh-independent answer there.
+
+Conclusion of 2a and 2b: the element reproduces a real instability of the continuum
+problem, the surface instability of a compressed free surface. The response after it is not
+a property of the model that converges with the mesh (and the physical specimen would fold
+into self-contact). The integration rule changes how the post-instability state looks, not
+whether it happens. **The design problem has to keep the specimen above the threshold; a
+finer integration rule does not cure it.**
