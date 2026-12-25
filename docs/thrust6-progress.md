@@ -140,3 +140,35 @@ crease that the model cannot represent because it has no self-contact (H3). Poor
 the remaining runs: whether the bar and the primary candidate show the same compression and
 the same event, how the fraction of collapsed meshes changes with mesh size, and whether the
 event depends on the time step.
+
+### Step 1, second result: the bar against the rigid-bond design (2026-12-25)
+
+The run order on linbox03 was changed (script `~/t5logs/diag2.sh`): a mesh at 2.5 mm costs
+about 8.5 minutes of wall time there (meshing 60 to 220 s, sensitivities 115 to 195 s,
+rollout 26 to 62 s, the rest measurement and saving, on a machine with a load of 20 to 33),
+and one at 1.8 mm about 38 minutes (305 + 841 + 285 s before measurement). The bar and the
+primary candidate at 2.5 mm now come first. The one 1.8 mm mesh of "ffd, joint, rigid bond"
+that finished before the change collapsed too: stretch corner 2.309 / quadrature 2.346 /
+nodes 2.888, minimum node determinant -0.095, Fy 101.4%, log det 31.876, 63 passes in the
+worst step.
+
+The bar under its best trajectory, first seven 2.5 mm meshes: log det 30.595 to 30.604,
+stretch corner 1.404 to 1.416 / quadrature 1.400 to 1.412 / nodes 1.417 to 1.425, minimum
+node determinant 0.536 to 0.579, Fy 95.7% on all, at most 19 passes in a step. No collapse,
+no second group, and the three stretch readings agree within 0.02.
+
+Smallest principal stretch at element nodes over the trajectory (1 = undeformed, 0 = flat):
+
+| Design, mesh | whole body | where | designable part |
+|---|---|---|---|
+| bar, meshes 0 to 3 | 0.28 to 0.31 | corner of the clamped moving face (x -9, y 9.5, z 78.5) | 0.62 to 0.63 |
+| rigid-bond design, mesh 2 (no collapse) | 0.17 | same corner | 0.32 |
+| rigid-bond design, mesh 3 (no collapse) | 0.19 | same corner | 0.31 |
+| rigid-bond design, mesh 6 (near collapse) | 0.12 | edge of the mounting zone (z 69.3) | 0.12 |
+| rigid-bond design, mesh 7 (collapsed) | 0.00 | edge of the mounting zone (z 70.1) | 0.02 |
+
+So the bar is compressed to 0.62 in its designable part and the rigid-bond design, before any
+collapse, to 0.31: the optimized shape and trajectory doubled the compression at the edge of
+the moving mount, and the collapse is where that compression runs away. The corner of the
+clamped face reads 0.3 even on the bar; that point is a corner singularity of the clamped
+boundary and its value is expected to depend on the mesh.
