@@ -313,3 +313,46 @@ Two remedies follow, to be weighed in Steps 2 and 4, neither taken yet:
 
 "bar, its best trajectory, continued, rigid bond", nine 2.5 mm meshes: log det 30.703 to
 30.725, minimum node determinant 0.528 to 0.545, Fy 94.9 to 95.1%, no collapse.
+
+## Step 2: audit of the ten-node element (started 2026-12-25)
+
+### 2a. Two minimal problems that do NOT reproduce the collapse (negative results)
+
+Scratch scripts, CPU, float64, stable neo-Hookean with the specimen's constants.
+
+1. **One element, corners held at a homogeneous compressed state, mid-edge nodes free.** The
+   Hessian over the mid-edge nodes turns negative already at mild compression (uniaxial
+   stress between 0.8 and 0.6, confined at 0.8), identically for the 4-point and the 32-point
+   rule. This is not a test of the rule: all ten nodes of a tetrahedron lie on its boundary,
+   so freeing the mid-edge nodes frees part of the boundary. Discarded as a diagnostic.
+2. **A cube of 12 elements around a centre node, every boundary node on a homogeneous
+   plane-strain compression (stretch 0.6 down to 0.2), the 9 interior nodes free.** 40 random
+   starts per case (interior nodes displaced by 15% and 50% of the cube's half-width), both
+   rules: every solve returned to the homogeneous state, no inverted node, no state of lower
+   energy. Under a homogeneous state held on the whole boundary, the 4-point rule produces no
+   spurious equilibrium even at a stretch of 0.2.
+
+So under-integration alone, in the interior of a compressed body, does not produce the
+collapse. What the specimen has and these problems lack: a **free surface** under
+compression next to a clamped zone (the collapsed elements sit at x = -9.7, y = +9.9, on
+the edge of the 20 mm cross-section) and a strain gradient.
+
+That matters for the reading of Step 1. A compressed free surface of a neo-Hookean solid is
+physically unstable: wrinkling (Biot) at a stretch of 0.54 in plane strain and 0.44 in
+uniaxial compression, creasing earlier, near 0.65 in plane strain (literature values for the
+incompressible material, quoted from memory, to be checked against a source before they are
+used as a limit). The designs here reach 0.31 to 0.47 at that surface. Beyond the threshold
+the continuum problem has no preferred wavelength, so a discrete solution depends on the
+mesh by its nature, and the real specimen would fold on itself, which the model cannot
+represent (no self-contact).
+
+Revised reading (replaces "away from a physical buckling" in the fourth result): the event
+is a **surface instability under compression at the mount edge**, whose discrete form
+depends on the mesh and on the integration rule. The 4-point rule makes it easier to reach
+(a second equilibrium on meshes where the 32-point rule has one), but the 32-point rule does
+not remove it on the mesh that collapsed. Both remedies stay on the table; the compression
+limit now has a physical basis as well as a numerical one.
+
+Next in Step 2: a block with a free surface under plane-strain compression, critical stretch
+with each rule and at several mesh sizes against the Biot value; then the patch tests the
+brief lists, and the re-solve tool committed with a regression test.
