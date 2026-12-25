@@ -193,3 +193,41 @@ clamped face, 0.41 to 0.47 in the designable part.
 The order of the three designs in compression is the order in which the mesh dependence
 appears. Still open for the primary candidate: its 1.8 mm meshes (earlier record: log det
 31.48 to 31.62 on six meshes, a spread seven times that at 2.5 mm).
+
+Primary candidate, all ten 2.5 mm meshes: log det 31.451 to 31.471, 0 of 10 collapsed.
+
+### Step 1, fourth result: the collapsed state is cheaper only under the element's 4-point rule (2026-12-25)
+
+The megakernel integrates the energy of a ten-node element with four quadrature points (exact
+for degree 2). On the collapsed meshes the determinant is negative at nodes while positive at
+all four quadrature points, so I integrated the stable neo-Hookean energy of the saved
+displacement fields a second way: 165 interior points per element on a uniform barycentric
+lattice (scratch analysis, not yet a committed tool; same material constants).
+
+Rigid-bond design, 2.5 mm, total elastic energy in mJ:
+
+| Mesh, step | 4-point rule (what the solver minimizes) | dense sampling | difference | elements with inverted volume |
+|---|---|---|---|---|
+| 1 (collapses at 68), step 60 | 283.68 | 284.35 | +0.24% | 0 |
+| 1, step 67 | 352.46 | 353.47 | +0.29% | 0 |
+| 1, step 68 | 351.61 | 359.24 | +2.17% | 4 |
+| 1, step 100 | 374.21 | 391.19 | +4.54% | 6 (0.27 mm3) |
+| 7 (collapsed), step 100 | 372.40 | 393.70 | +5.72% | 11 (0.29 mm3) |
+| 2 (not collapsed), step 100 | 384.82 | 385.84 | +0.26% | 0 |
+| 6 (near collapse), step 100 | 384.39 | 385.55 | +0.30% | 0 |
+
+- Away from the event the 4-point rule is 0.24 to 0.30% below the dense value on every mesh.
+- In the collapsed state it is 17 to 21 mJ below, and the shortfall sits in a few elements
+  whose dense energy is two to five times what the solver charges them (one element: charged
+  2.6 mJ, dense 5.9 mJ).
+- Under the 4-point rule the collapsed end state is 10 to 12 mJ cheaper than the uncollapsed
+  one (372 to 374 against 384 to 385). Under dense sampling it is 5 to 8 mJ dearer (391 to
+  394 against 386). The spread between the two uncollapsed meshes is 0.4 mJ.
+
+So the collapse lowers the energy the solver sees, and raises the energy of the same
+displacement field integrated finely. The elements fold between their quadrature points,
+where the rule does not look. This points to under-integration of the quadratic element
+under strong compression as the mechanism (a numerical artefact of the discretization, the
+brief's "quadrature error" and "local element inversion" together), and away from a physical
+buckling. It is not yet proven: the proof is a minimal problem solved with the 4-point rule
+and with a higher rule (Step 2), and that test comes before any change to diff-vbd.
