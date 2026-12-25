@@ -20,10 +20,10 @@ The brief is the user's Thrust 6 document; its stages and gates are followed in 
 
 | Gate | Step | State |
 |---|---|---|
-| 1 Diagnosis | 1 reproduce and isolate the mesh-dependent response | in progress |
-| 1 Diagnosis | 2 audit of the ten-node element and the safety measurements | not started |
-| 2 Qualification | 3 spatial and temporal convergence | not started |
-| 2 Qualification | 4 mesh-consistent constraints | not started |
+| 1 Diagnosis | 1 reproduce and isolate the mesh-dependent response | reproduced and classified (surface instability under compression at the mount edge); coarse sizes and remaining designs still running |
+| 1 Diagnosis | 2 audit of the ten-node element and the safety measurements | element audit done (2a to 2d); patch tests of the brief's list and the traction audit open |
+| 2 Qualification | 3 spatial and temporal convergence | started: same-mesh reruns at dt 0.02, 0.01, 0.005 |
+| 2 Qualification | 4 mesh-consistent constraints | groundwork: averaged compression measured and reported; its limit awaits the user |
 | 3 Optimization | 5 FFD admissible design space | not started |
 | 3 Optimization | 6 mesh-robust optimization | not started |
 | 3 Optimization | 7 controlled experiments | not started |
@@ -111,7 +111,7 @@ What the data show:
    are at the same level in both groups. The step where the event happens takes more passes
    (37 on mesh 1, 25 on mesh 7, against 6 to 20 elsewhere).
 4. **It is a sudden local event.** On mesh 1 the histories match the other meshes to 0.1%
-   until step 66 of 100. Between steps 67 and 68 (one time step of 0.01 s) the minimum
+   until step 66 of 100. Between steps 67 and 68 (one time step of 0.02 s; the trajectory is 100 steps, 2 s) the minimum
    determinant at the nodes goes from 0.27 to -0.60, six elements collapse, and Fz drops from
    3.90 N to 2.31 N while the undisturbed meshes continue to 4.28 N. On mesh 7 the same
    happens at steps 67 to 72. After the event the wrench stays apart for the rest of the
@@ -337,7 +337,7 @@ Collapse counts so far (an element inverted at a node, outside the corner of the
 |---|---|---|
 | bar, its best trajectory | 0 of 10 | pending |
 | bar, continued, rigid bond | 0 of 10 | - |
-| ffd, joint (primary) | 0 of 10 | 0 of 3 (one element inverted at the clamped corner on each) |
+| ffd, joint (primary) | 0 of 10 | 0 of 5 (one element inverted at the clamped corner on each; log det 31.484 to 31.508) |
 | ffd, joint_fine, rigid bond | 1 of 7 | - |
 | ffd, joint, rigid bond | 2 of 10 | 5 of 5 |
 
