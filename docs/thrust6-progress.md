@@ -172,3 +172,24 @@ collapse, to 0.31: the optimized shape and trajectory doubled the compression at
 the moving mount, and the collapse is where that compression runs away. The corner of the
 clamped face reads 0.3 even on the bar; that point is a corner singularity of the clamped
 boundary and its value is expected to depend on the mesh.
+
+### Step 1, third result: the primary candidate (2026-12-25)
+
+Bar, all ten 2.5 mm meshes: log det 30.595 to 30.611, no collapse (minimum node determinant
+0.516 to 0.579).
+
+Primary candidate ("ffd, joint"), first eight 2.5 mm meshes: log det 31.451 to 31.471, stretch
+corner 1.450 to 1.469 / quadrature 1.441 to 1.459 / nodes 1.464 to 1.473, minimum node
+determinant 0.455 to 0.522, Fy 95.5% on all, at most 21 passes in a step. No collapse and no
+second group. Smallest principal stretch (meshes 0 to 2): 0.25 to 0.26 at the corner of the
+clamped face, 0.41 to 0.47 in the designable part.
+
+| Design | compression in the designable part | meshes collapsed at 2.5 mm | log det range at 2.5 mm |
+|---|---|---|---|
+| bar, its best trajectory | 0.62 to 0.63 | 0 of 10 | 0.016 |
+| ffd, joint (primary) | 0.41 to 0.47 | 0 of 8 so far | 0.020 |
+| ffd, joint, rigid bond | 0.31 to 0.32 before collapse | 2 of 10 (and 1 of 1 at 1.8 mm) | 0.76 |
+
+The order of the three designs in compression is the order in which the mesh dependence
+appears. Still open for the primary candidate: its 1.8 mm meshes (earlier record: log det
+31.48 to 31.62 on six meshes, a spread seven times that at 2.5 mm).
