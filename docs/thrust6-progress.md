@@ -231,3 +231,62 @@ under strong compression as the mechanism (a numerical artefact of the discretiz
 brief's "quadrature error" and "local element inversion" together), and away from a physical
 buckling. It is not yet proven: the proof is a minimal problem solved with the 4-point rule
 and with a higher rule (Step 2), and that test comes before any change to diff-vbd.
+
+### Step 1, fifth result: a static re-solve of the patch around the collapse (2026-12-25)
+
+Method (scratch script, CPU, float64, to become a committed tool in Step 2): take the saved
+mesh, cut out the elements whose centroid lies within 7 mm of (-8.5, 9.3, 69.7) (325 to 361
+elements, 386 to 436 free nodes), hold the patch's outer nodes at their saved positions of a
+given step, and minimize the patch's elastic energy over the free nodes with L-BFGS (gradient
+below 2e-6). Two integration rules: the solver's 4 points, and 32 points (the same rule in
+each of the 8 sub-tetrahedra of a regular refinement). Two starts: the saved state, and the
+saved state of step 60 (before the event). Inertia is left out; the check on that is that the
+4-point solve started from the saved state stays on it (it does, within 0.0001 mm).
+
+| Mesh, boundary data | Rule | Start | min node det | elements inverted at a node | patch energy 4-pt / 32-pt, mJ |
+|---|---|---|---|---|---|
+| 2 (never collapsed), step 100 | 4 | saved | 0.750 | 0 | 41.87 / 41.88 |
+| 2, step 100 | 4 | step 60 | -0.088 | 3 | 47.23 / 61.47 |
+| 2, step 100 | 32 | saved | 0.744 | 0 | 41.87 / 41.87 |
+| 2, step 100 | 32 | step 60 | 0.744 | 0 | 41.87 / 41.87 |
+| 6 (near collapse), step 100 | 4 | saved | 0.226 | 0 | 43.46 / 43.51 |
+| 6, step 100 | 4 | step 60 | -0.485 | 3 | 47.86 / 58.89 |
+| 6, step 100 | 32 | saved | 0.293 | 0 | 43.46 / 43.49 |
+| 6, step 100 | 32 | step 60 | 0.293 | 0 | 43.46 / 43.49 |
+| 1 (collapsed at 68), step 67 | 4 | both | 0.271 | 0 | 39.25 / 39.28 |
+| 1, step 67 | 32 | both | 0.321 | 0 | 39.26 / 39.27 |
+| 1, step 100 | 4 | saved | -0.240 | 3 | 48.43 / 59.66 |
+| 1, step 100 | 4 | step 60 | -0.224 | 3 | 45.16 / 65.33 |
+| 1, step 100 | 32 | saved | -0.121 | 2 | 50.78 / 53.78 |
+| 1, step 100 | 32 | step 60 | -0.043 | 2 | 52.40 / 54.02 |
+
+What this establishes:
+
+- **With the 4-point rule the discrete problem has more than one equilibrium.** On meshes 2
+  and 6, which never collapsed in the rollout, the same boundary data admit the uncollapsed
+  state and a second, collapsed state with elements inverted at their nodes. Which one a
+  solve reaches depends on where it starts.
+- **With the 32-point rule the second equilibrium is gone on those meshes**: both starts reach
+  the same uncollapsed state, which differs from the 4-point one by 0.01 to 0.09 mm.
+- **On the mesh that did collapse, the finer rule does not undo it** with the collapsed
+  rollout's boundary data: two elements stay inverted at a node (-0.04 to -0.12 against
+  -0.24). Those boundary data already contain the collapse of the surroundings, so this case
+  does not separate the two effects. It does show that under this much compression the
+  element can invert at its nodes even when integrated finely.
+
+Classification for Gate 1 (evidence above; confirmation in a minimal committed test is Step 2):
+the two-population response is **spurious collapsed equilibria of the ten-node element
+integrated with four points, under strong compression at the edge of the moving mount**. The
+brief's categories: quadrature error leading to local element inversion, which then changes
+the reaction (multiple discrete equilibria that the continuum problem, integrated finely,
+does not show in the cases tested). Not supported: a stretch-measurement artefact,
+incomplete convergence, poor element quality, a reaction-measurement error. Not tested yet:
+time-step dependence, and whether the real material folds at this compression (the model has
+no self-contact, so it could not show it).
+
+Two remedies follow, to be weighed in Steps 2 and 4, neither taken yet:
+1. integrate the element more finely in diff-vbd (a solver change, on `experiment-design`,
+   only after the minimal test; cost to be measured);
+2. limit compression in the design problem (smallest principal stretch or determinant at the
+   nodes, mounting zone edge included), so that designs stay out of the regime. The bar sits
+   at 0.62, the primary candidate at 0.41 to 0.47, the collapsing design at 0.31.
