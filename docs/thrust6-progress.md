@@ -314,6 +314,33 @@ Two remedies follow, to be weighed in Steps 2 and 4, neither taken yet:
 "bar, its best trajectory, continued, rigid bond", nine 2.5 mm meshes: log det 30.703 to
 30.725, minimum node determinant 0.528 to 0.545, Fy 94.9 to 95.1%, no collapse.
 
+### Step 1, seventh result: the primary candidate at 1.8 mm, and the repaired rigid-bond design (2026-12-25)
+
+"ffd, joint" (primary) at 1.8 mm, first three meshes (this machine): log det 31.495, 31.484,
+31.505; stretch corner 1.462 to 1.470 / quadrature 1.453 to 1.455 / nodes 1.472 to 1.494; Fy
+95.3 to 95.4%; at most 26 passes in a step. The minimum node determinant over the trajectory
+is -0.03, -0.12, -0.10, so there is an inverted node here too, but of a different kind: one
+element at the corner of the clamped moving face (x -9.8, y 9.1, z 79.7, inside the mounting
+zone, where the prescribed boundary meets the free surface), between steps 50 and 100, with
+no visible effect on the wrench or the information (log det range 0.021). In the designable
+part the smallest principal stretch is 0.45 to 0.49 and nothing collapses.
+
+"ffd, joint_fine, rigid bond" (the trajectory scaled by 0.98) at 2.5 mm, first seven meshes:
+six read log det 31.501 to 31.527 with minimum node determinant 0.40 to 0.51; one (mesh 4)
+reads **log det 32.525** with node determinant -0.366 and node stretch 1.915, while its
+corner stretch is 1.527 and Fy 92.6%. That mesh passes every limit as judged today and
+reports a log det 1.0 above its siblings. The limits as measured do not see the event.
+
+Collapse counts so far (an element inverted at a node, outside the corner of the clamped face):
+
+| Design | 2.5 mm | 1.8 mm |
+|---|---|---|
+| bar, its best trajectory | 0 of 10 | pending |
+| bar, continued, rigid bond | 0 of 10 | - |
+| ffd, joint (primary) | 0 of 10 | 0 of 3 (one element inverted at the clamped corner on each) |
+| ffd, joint_fine, rigid bond | 1 of 7 | - |
+| ffd, joint, rigid bond | 2 of 10 | 5 of 5 |
+
 ## Step 2: audit of the ten-node element (started 2026-12-25)
 
 ### 2a. Two minimal problems that do NOT reproduce the collapse (negative results)
