@@ -513,7 +513,7 @@ Rigid-bond joint design, four saved 2.5 mm meshes:
 | 1 (collapsed) | node det -0.595, first inverted at 1.360 s | -0.597, 1.360 s | -0.614, 1.355 s |
 | 7 (collapsed) | -0.334, 1.340 s | -0.334, 1.330 s | -0.335, 1.330 s |
 | 6 (near collapse) | +0.124, never | +0.124, never | +0.124, never |
-| 2 (clean) | +0.433, never | +0.433, never | (running) |
+| 2 (clean) | +0.433, never | +0.433, never | +0.433, never |
 
 - The rerun at 0.02 s reproduces the original run to the printed digits (-0.595, -0.334,
   0.124, 0.433): the rollout is repeatable on a given mesh.
