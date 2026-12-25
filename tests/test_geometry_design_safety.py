@@ -67,6 +67,8 @@ def test_a_homogeneous_deformation_gives_its_own_stretch_and_traction(bar):
     measures = safety.SafetyMeasures(bar)
     moved = _affine(bar.rest_positions, MATRIX)
     assert measures.stretch(moved) == pytest.approx(np.linalg.svd(MATRIX, compute_uv=False)[0], abs=1e-10)
+    assert measures.compression(moved) == pytest.approx(np.linalg.svd(MATRIX, compute_uv=False)[-1], abs=1e-10)
+    assert measures.compression(bar.rest_positions) == pytest.approx(1.0, abs=1e-12)
     stress = np.asarray(jax.grad(lambda f: energy_density(bar.problem.material, f))(jnp.asarray(MATRIX)))
     found = measures.face_tractions(moved)
     for (traction, normal), (nodes, *_), expected in zip(found, measures.faces, ((0, 0, -1.0), (0, 0, 1.0))):

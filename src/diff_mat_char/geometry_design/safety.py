@@ -192,6 +192,16 @@ class SafetyMeasures:
         averaged = (self.volume_average @ gradients.reshape(-1, 9)).reshape(-1, 3, 3)
         return float(np.linalg.svd(averaged, compute_uv=False)[:, 0].max())
 
+    def compression(self, positions: np.ndarray) -> float:
+        """Nonlocal smallest principal stretch of one configuration (1 at rest, 0 when flat).
+
+        The same average as ``stretch``; a reported measure with no limit (Thrust 6: a free
+        surface compressed past about 0.65 creases, and the response then depends on the mesh).
+        """
+        gradients = mean_deformation_gradients(self.weights, self.tets, positions)
+        averaged = (self.volume_average @ gradients.reshape(-1, 9)).reshape(-1, 3, 3)
+        return float(np.linalg.svd(averaged, compute_uv=False)[:, -1].min())
+
     def tractions(self, positions: np.ndarray) -> tuple[float, float, float]:
         """``(peel, shear, magnitude)`` of one configuration, MPa, the larger of the two faces."""
         peel = shear = magnitude = 0.0

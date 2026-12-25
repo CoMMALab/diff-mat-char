@@ -160,6 +160,7 @@ def measure(shape, edge_length: float, options: geometry.Options = designs.OPTIO
 
     measures = safety.SafetyMeasures(specimen)
     nonlocal_stretch = np.array([measures.stretch(frame) for frame in positions])
+    nonlocal_compression = np.array([measures.compression(frame) for frame in positions])
     tractions = np.array([measures.tractions(frame) for frame in positions])  # peel, shear, magnitude
     quality = element_quality(rest, tets)
     out = {
@@ -172,7 +173,7 @@ def measure(shape, edge_length: float, options: geometry.Options = designs.OPTIO
         "usage": np.concatenate([constraints.wrench_usage(result.wrenches, options.rig.wrench),
                                  geometry._motion_usage(spline, options)]),
         "passes": np.asarray(run.passes), "residuals": np.asarray(run.residuals),
-        "nonlocal_stretch": nonlocal_stretch, "peel": tractions[:, 0], "shear": tractions[:, 1],
+        "nonlocal_stretch": nonlocal_stretch, "nonlocal_compression": nonlocal_compression, "peel": tractions[:, 0], "shear": tractions[:, 1],
         "quality": quality, "dt": options.dt, "control": np.asarray(shape.control), "design": np.asarray(shape.design),
         "seconds_mesh": meshed, "seconds_tangent": tangent_seconds, "seconds_rollout": rollout_seconds,
         "gpu_memory_mib": np.nan if (memory := _gpu_memory()) is None else memory,
@@ -191,7 +192,8 @@ def summary(found: dict) -> dict:
     out.update(vertices=found["vertices"], elements=found["elements"],
                usage=np.asarray(found["usage"]).tolist(), passes=int(np.sum(found["passes"])),
                passes_max=int(np.max(found["passes"])), residual_max=float(np.max(found["residuals"])),
-               nonlocal_stretch=float(found["nonlocal_stretch"].max()), peel=float(found["peel"].max()),
+               nonlocal_stretch=float(found["nonlocal_stretch"].max()),
+               nonlocal_compression=float(found["nonlocal_compression"].min()), peel=float(found["peel"].max()),
                shear=float(found["shear"].max()), quality_min=float(found["quality"].min()),
                quality_p01=float(np.quantile(found["quality"], 0.01)), quality_median=float(np.median(found["quality"])),
                eigenvalues_log=np.asarray(found["eigenvalues_log"]).tolist())
@@ -245,7 +247,7 @@ def main() -> None:
                 print(f"{name} | {size:g} mm | mesh {index}: log det {row['log_det']:.3f}  "
                       f"stretch corner {row['stretch_corner']:.3f} quadrature {row['stretch_quadrature']:.3f} "
                       f"nodes {row['stretch_nodes']:.3f}  det min (all, quadrature) {row['det_min_all_quadrature']:.3f} "
-                      f"nodes {row['det_min_all_nodes']:.3f}  Fy {row['usage'][1]:.3f}  nonlocal {row['nonlocal_stretch']:.3f}  "
+                      f"nodes {row['det_min_all_nodes']:.3f}  Fy {row['usage'][1]:.3f}  nonlocal {row['nonlocal_stretch']:.3f} compression {row['nonlocal_compression']:.3f}  "
                       f"passes {row['passes']} (max {row['passes_max']})  residual {row['residual_max']:.1e}  "
                       f"{row['seconds_tangent'] + row['seconds_rollout']:.0f} s", flush=True)
 
