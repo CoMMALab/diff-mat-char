@@ -225,6 +225,105 @@
    }
   },
   {
+   "design": "bar, its best trajectory, rigid bond and stretch 2.5 (search from Thrust 1's trajectory)",
+   "variables": 0,
+   "minutes": 51.101038372132464,
+   "sizes": {
+    "2.5": {
+     "mean": 29.34333002044905,
+     "sd": 0.003264872127815109,
+     "meshes": 5,
+     "feasible": true,
+     "gain": -1.255130472178859,
+     "violations": []
+    },
+    "1.8": {
+     "mean": 29.37881395338987,
+     "sd": 0.019162450586410182,
+     "meshes": 6,
+     "feasible": true,
+     "gain": -1.2491107992508432,
+     "violations": []
+    }
+   }
+  },
+  {
+   "design": "bar, its best trajectory, rigid bond and stretch 2.5 (search from the earlier best)",
+   "variables": 0,
+   "minutes": 46.08566395085072,
+   "sizes": {
+    "2.5": {
+     "mean": 30.71433603968449,
+     "sd": 0.016675842761386714,
+     "meshes": 5,
+     "feasible": true,
+     "gain": 0.1158755470565822,
+     "violations": []
+    },
+    "1.8": {
+     "mean": 30.73747972829574,
+     "sd": 0.016413742553924013,
+     "meshes": 6,
+     "feasible": true,
+     "gain": 0.10955497565502625,
+     "violations": []
+    }
+   }
+  },
+  {
+   "design": "free-form deformation, joint, rigid bond and stretch 2.5",
+   "variables": 288,
+   "minutes": 168.73274055039897,
+   "sizes": {
+    "2.5": {
+     "mean": 32.11168678785034,
+     "sd": 0.4330978139577023,
+     "meshes": 5,
+     "feasible": false,
+     "gain": 1.513226295222431,
+     "violations": [
+      "Fy 100.2"
+     ]
+    },
+    "1.8": {
+     "mean": 31.85424624371198,
+     "sd": 0.12287796141332741,
+     "meshes": 6,
+     "feasible": false,
+     "gain": 1.2263214910712676,
+     "violations": [
+      "Fy 102.7"
+     ]
+    }
+   }
+  },
+  {
+   "design": "free-form deformation, joint, rigid bond and stretch 2.5, trajectory shrunk",
+   "variables": 288,
+   "minutes": 66.31353649020117,
+   "sizes": {
+    "2.5": {
+     "mean": 31.677870985146797,
+     "sd": 0.32874562270513874,
+     "meshes": 5,
+     "feasible": true,
+     "gain": 1.079410492518889,
+     "violations": []
+    },
+    "1.8": {
+     "mean": 31.74441256012804,
+     "sd": 0.23898075740702704,
+     "meshes": 6,
+     "feasible": false,
+     "gain": 1.116487807487328,
+     "violations": [
+      "Fy 100.1",
+      "largest principal stretch 2.614"
+     ]
+    }
+   }
+  },
+  {
    "design": "neural SDF, joint (abandoned)",
    "variables": 2273,
    "minutes": 193.6199299798153,

@@ -237,7 +237,11 @@ class SmoothSafety:
         stretch = (found.stretch > references[0] - cut) & (found.separation > SEPARATION)
         peel = found.peel > references[1] - cut
         shear = (found.shear > references[2] - cut) & (found.shear > 0.0)
-        return (stretch, peel, shear), references
+        # A measure without a limit (an infinite one: the bond treated as rigid) is switched
+        # off: nothing enters it, its usage is 0 and so is its gradient.
+        off = ~np.isfinite(self.limits)
+        stretch, peel, shear = (np.zeros_like(mask) if skip else mask for mask, skip in zip((stretch, peel, shear), off))
+        return (stretch, peel, shear), np.where(off, 0.0, references)
 
     def usage(self, positions: np.ndarray, rest: np.ndarray | None = None, found: Readings | None = None) -> np.ndarray:
         """The three smooth usages (``NAMES`` order), over the entries ``_masks`` keeps."""
@@ -250,7 +254,7 @@ class SmoothSafety:
                 total = float((weight * terms).sum() / (weight.sum() * usage.shape[0]))
             else:
                 total = float(terms.sum())
-            out.append(reference + np.log(total) / self.sharpness)
+            out.append(reference + np.log(total) / self.sharpness if mask.any() else 0.0)
         return np.array(out)
 
     # ---- values with gradients -----------------------------------------------------------------
@@ -291,6 +295,8 @@ class SmoothSafety:
                 d_positions[1:, k] = np.asarray(g_positions)
                 d_rest[1:] += np.asarray(g_rest)
         # usage = reference + log(sum / normalizer) / beta
+        empty = sums == 0.0  # a measure that is switched off: usage 0, gradient 0
+        sums = np.where(empty, 1.0, sums)
         d_positions /= (beta * sums)[:, None, None, None]
         d_rest /= (beta * sums)[:, None, None]
         normalizers = np.ones(3)
@@ -298,7 +304,7 @@ class SmoothSafety:
             volume, volume_gradient = _total_volume(self.tets, rest)
             normalizers = steps * np.array([float(volume), float(self.areas.sum()), float(self.areas.sum())])
             d_rest[0] -= np.asarray(volume_gradient) / (beta * float(volume))
-        return references + np.log(sums / normalizers) / beta, d_positions, d_rest
+        return np.where(empty, 0.0, references + np.log(sums / normalizers) / beta), d_positions, d_rest
 
 
 # ---- costs of the deformed states, for ``information_gradient.log_det_shape_gradient`` ---------

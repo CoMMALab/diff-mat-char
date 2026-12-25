@@ -108,7 +108,7 @@ def test_stretch_is_measured_from_the_deformation():
     assert constraints.max_principal_stretch(rest, tets, (rest @ rotation.T)[None]) == pytest.approx(1.0)
     frames = np.stack([rest, stretched @ rotation.T])
     assert constraints.max_principal_stretch(rest, tets, frames) == pytest.approx(1.6)
-    assert constraints.max_principal_stretch(rest, tets, frames) > constraints.LIMITS.max_stretch
+    assert constraints.max_principal_stretch(rest, tets, frames) > constraints.BONDED.max_stretch
 
 
 def _scaled_last_layer(scale, seed=5):
@@ -178,7 +178,7 @@ def test_the_bar_stays_inside_the_mechanical_limits_on_the_committed_trajectorie
         evaluation = problem.evaluate(control)
         assert evaluation.feasible, f"{name}: usage {evaluation.usage}"
         stretch = constraints.trajectory_stretch(beam, problem.spline(control), config=CONFIG)
-        assert 1.0 < stretch <= constraints.LIMITS.max_stretch, f"{name}: stretch {stretch}"
+        assert 1.0 < stretch <= constraints.BONDED.max_stretch, f"{name}: stretch {stretch}"
         print(f"{name}: largest stretch {stretch:.3f}, largest limit use {evaluation.usage.max():.3f}")
 
 
@@ -192,7 +192,7 @@ def test_mechanical_violations_are_detected():
     evaluation = problem.evaluate(control)
     assert evaluation.simulated and not evaluation.feasible
     assert evaluation.usage[2] > 1.0  # axial force
-    assert constraints.trajectory_stretch(beam, problem.spline(control), config=CONFIG) > constraints.LIMITS.max_stretch
+    assert constraints.trajectory_stretch(beam, problem.spline(control), config=CONFIG) > constraints.BONDED.max_stretch
 
 
 @pytest.mark.parametrize("seed", [0, 1, 2])

@@ -42,7 +42,7 @@ def test_every_hard_limit_is_reported_in_words():
     over[1] = 1.02
     found = optimize_geometry._violations(good, over, 1.4, options)
     assert len(found) == 1 and "Fy" in found[0]
-    found = optimize_geometry._violations(good, inside, 1.51, options)
+    found = optimize_geometry._violations(good, inside, options.limits.max_stretch + 0.01, options)
     assert len(found) == 1 and "stretch" in found[0]
     thin = constraints.GeometryReport(0.0, 5.0, 0.65, 3.0, 1, True, 0.005)
     assert len(optimize_geometry._violations(thin, inside, 1.4, options)) == 2

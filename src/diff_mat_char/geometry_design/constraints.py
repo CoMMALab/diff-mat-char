@@ -22,6 +22,7 @@ recorded in ``docs/thrust2-progress.md``, not measured requirements.
 
 from __future__ import annotations
 
+import dataclasses
 from dataclasses import dataclass
 from typing import Callable
 
@@ -42,18 +43,28 @@ class Limits:
     volume_low: float = 0.70  # of the bar's volume
     volume_high: float = 1.10
     minimum_feature: float = 4.0
-    max_stretch: float = 1.5
-    #: The measures of ``safety``, which hold everywhere, mounting zones included. Assumptions
-    #: (see ``docs/thrust4-progress.md``): the stretch limit is the same number as the
-    #: pointwise one; the traction limits are half the Young's modulus (1.31 MPa).
-    max_nonlocal_stretch: float = 1.5
-    max_peel: float = 0.65  # MPa, normal traction pulling the specimen off a fixture
-    max_shear: float = 0.65  # MPa, tangential traction on a bonded face
+    #: Largest principal stretch. 2.5 is the user's decision (2026-12-24) for specimens loaded
+    #: fewer than ten times; ``docs/silicone-40a-limits.md`` estimates about 2.0 for one pull
+    #: and 1.5 for no flaw growth. The material model's stiffness is constant, the data sheet's
+    #: about doubles by a stretch of 2.5: above about 1.5 the model's forces are low.
+    max_stretch: float = 2.5
+    #: The measures of ``safety``, which hold everywhere, mounting zones included. The stretch
+    #: limit is the same number as the pointwise one. The bond is treated as rigid: the user
+    #: reports (2026-12-24) that the glued joint has held at loads well above those modelled
+    #: here, so peel and shear on the bonded faces are measured and reported but limit nothing.
+    #: ``BONDED`` holds the limits the ``t4``, ``t5`` and ``t6`` designs were made and judged
+    #: under (0.65 MPa each, half the Young's modulus); ``docs/silicone-40a-limits.md`` estimates
+    #: 0.60 MPa for a primed silicone adhesive from published data.
+    max_nonlocal_stretch: float = 2.5
+    max_peel: float = float("inf")  # MPa, normal traction pulling the specimen off a fixture
+    max_shear: float = float("inf")  # MPa, tangential traction on a bonded face
     #: Largest mean of ``(|grad phi| - 1)^2`` near the surface: how far from a distance field.
     eikonal: float = 0.1
 
 
 LIMITS = Limits()
+#: The limits with a bond strength and a stretch of 1.5, as every design up to ``t6`` was made and judged.
+BONDED = dataclasses.replace(LIMITS, max_stretch=1.5, max_nonlocal_stretch=1.5, max_peel=0.65, max_shear=0.65)
 
 
 def field_of(config: sdf.SDFConfig, params) -> Field:

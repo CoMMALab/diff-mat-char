@@ -53,7 +53,8 @@ def test_a_shape_of_any_backend_is_saved_and_read_back(tmp_path):
 def bar_problem():
     built = tetmesh.build_specimen(CONFIG, BAR, edge_length=5.0, dt=COARSE.dt, quadratic=True)
     return built, codesign.ShapeDesignProblem(built.specimen, duration=COARSE.duration, config=CONFIG,
-                                              wrench_target=0.8, stretch_target=1.4)
+                                              wrench_target=0.8, stretch_target=1.4,
+                                              hard=constraints.BONDED)  # limits with a bond strength
 
 
 @needs_ftetwild
@@ -73,7 +74,7 @@ def test_usage_is_measured_against_the_targets_and_includes_the_stretch(bar_prob
     from diff_mat_char.geometry_design import safety
 
     safe = safety.trajectory_safety(built.specimen, problem.spline(control))
-    np.testing.assert_allclose(evaluation.usage[9:], safety.limit_usage(safe, constraints.LIMITS) / 0.9, rtol=1e-6)
+    np.testing.assert_allclose(evaluation.usage[9:], safety.limit_usage(safe, constraints.BONDED) / 0.9, rtol=1e-6)
     assert np.all(evaluation.usage[9:] > 0.3)
     # Thrust 1's trajectory uses about 88% of the wrench limit on a quadratic 5 mm mesh: over an 80% target.
     assert plain.feasible and not evaluation.feasible
@@ -104,10 +105,11 @@ def test_a_trajectory_that_only_peels_too_hard_is_infeasible(bar_problem):
 
     built, _ = bar_problem
     control = 0.5 * _thrust_1()
-    relaxed = codesign.ShapeDesignProblem(built.specimen, duration=COARSE.duration, config=CONFIG).evaluate(control)
+    relaxed = codesign.ShapeDesignProblem(built.specimen, duration=COARSE.duration, config=CONFIG,
+                                          hard=constraints.BONDED).evaluate(control)
     assert relaxed.feasible
-    peel = relaxed.usage[10] * 0.9 * constraints.LIMITS.max_peel
-    hard = dataclasses.replace(constraints.LIMITS, max_peel=0.5 * peel)
+    peel = relaxed.usage[10] * 0.9 * constraints.BONDED.max_peel
+    hard = dataclasses.replace(constraints.BONDED, max_peel=0.5 * peel)
     tight = codesign.ShapeDesignProblem(built.specimen, duration=COARSE.duration, config=CONFIG, hard=hard).evaluate(control)
     assert not tight.feasible and int(np.argmax(tight.usage)) == 10 and tight.usage[10] == pytest.approx(2.0 / 0.9, rel=1e-6)
 

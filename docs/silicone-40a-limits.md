@@ -1,8 +1,11 @@
 # Safety limits for a Formlabs Silicone 40A specimen: an engineering estimate
 
-Written 2026-12-24. Status: **an estimate from published data, not a measurement.** The
-limits in the code (`geometry_design/constraints.py`, `Limits`) are unchanged by this
-document: stretch 1.5, averaged stretch 1.5, peel 0.65 MPa, shear 0.65 MPa.
+Written 2026-12-24. Status: **an estimate from published data, not a measurement.** When
+it was written the limits in the code (`geometry_design/constraints.py`) were stretch 1.5,
+averaged stretch 1.5, peel 0.65 MPa and shear 0.65 MPa; the tables below compare against
+those. They are kept as `constraints.BONDED`. The limits now in force were decided by the
+user afterwards, from the rig, and differ from this estimate: see
+[Decisions taken after this estimate](#decisions-taken-after-this-estimate).
 
 ## Summary
 
@@ -276,6 +279,38 @@ found again under the lower limit before the comparison is fair.
    expected to see. This replaces the 0.4 factor.
 3. **Printed tensile bars in the specimen's print orientation**, to failure and cycled to
    stretch 1.5. This replaces route 2's factors and tests route 1.
+
+## Decisions taken after this estimate
+
+Recorded 2026-12-25. Both are the user's, from experience with the rig; neither is a result
+of the calculation above.
+
+| Limit | This estimate | Now in the code (`constraints.LIMITS`) | Basis |
+|---|---|---|---|
+| Stretch, pointwise and 5 mm average | 1.5 for repeated loading; about 2.0 for one pull | 2.5 | fewer than ten load cycles per specimen |
+| Peel and shear on a bonded face | 0.60 MPa (0.5 to 0.7) | none: the bond is treated as rigid | the glued joint (Gorilla glue) has held at loads well above those modelled |
+
+What the estimate still says about each:
+
+- **Bond.** Routes A to D assumed a primed silicone adhesive and many cycles. The observation
+  that the joint holds overrides them for this rig; it was not quantified here (no load at
+  which it held is on record). Route A, cavitation in the silicone behind the bonded face
+  (5E/6, about 1.1 MPa before derating), is a property of the specimen and not of the glue.
+  The designs made since read a peel of 0.58 to 0.70 MPa, below it.
+- **Stretch.** Route 2 gives about 2.0 for a single pull (break at 3.3, derated); Route 1's
+  flaw-growth argument weakens with fewer than ten cycles but does not vanish, since a print
+  flaw of 0.1 mm starts to grow above about 1.45. 2.5 is 65% of the way from rest to the data
+  sheet's break stretch, with no allowance for print flaws or for the stress concentration
+  at the mount edge. This is the reservation stated to the user when the limit was set.
+- **Model validity.** The simulation's stiffness is constant (mu = 0.45 MPa). The data sheet
+  implies 0.38, 0.57 and 0.90 MPa at stretches of 1.5, 2.0 and 2.5. Above about 1.5 the
+  simulated forces are low, by up to a factor of two at 2.5, so a design that relies on the
+  higher limit may exceed the sensor's force limits on the rig where the simulation says it
+  does not.
+
+What the designs did with the new limits (README, "A rigid bond and a stretch limit of
+2.5"): the averaged stretch stayed at 1.46 to 1.49; pointwise stretch reached 1.96 to 2.31
+on about half the meshes and 1.51 to 1.55 on the rest; the limit that bound was the Fy force.
 
 ## Sources
 

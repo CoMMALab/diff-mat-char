@@ -15,6 +15,10 @@ For every design, PASS or FAIL per control, on every mesh:
 * ``stretch``: largest principal stretch of the designable part at most 1.5;
 * ``safety``: the averaged stretch, and peel and shear on the bonded faces, inside their limits.
 
+The "rigid bond" rows are judged under the rules they were made under (``designs.RIGID_OPTIONS``,
+the user's decisions of 2026-12-24): stretch at most 2.5, pointwise and averaged, and no limit on
+peel or shear, which are still measured and reported.
+
 Then the claims, each PASS or FAIL on this run's meshes. A design *beats* another here when it
 passes every control on every mesh, is inside every limit on every mesh of the committed
 comparison (both sizes), and its lowest ``log det`` over its meshes clears the other's
@@ -54,6 +58,9 @@ BAR_T1, BAR_BEST, CONTROL = "bar, Thrust 1 trajectory", "bar, its best trajector
 
 #: The designs the demonstration runs, as ``designs.saved_designs`` names them, and what to call
 #: them. Shape-only designs are left out by default (``--all`` adds them).
+#: The bar under the rules of the rigid-bond designs (``designs.RIGID_OPTIONS``): its trajectory
+#: search started from the earlier best trajectory, which those looser rules also admit.
+BAR_RIGID = "bar, its best trajectory, continued, rigid bond"
 ROWS = (
     (BAR_T1, "bar, Thrust 1's trajectory"),
     (BAR_BEST, "bar, its best trajectory"),
@@ -68,6 +75,9 @@ ROWS = (
     ("ffd, shape, wide range", "free-form deformation, shape only, widened range"),
     ("ffd, joint, wide range", "free-form deformation, joint, widened range"),
     ("ffd, joint_continued, wide range", "free-form deformation, joint, the primary candidate continued, widened range"),
+    (BAR_RIGID, "bar, its best trajectory, rigid bond and stretch 2.5"),
+    ("ffd, joint, rigid bond", "free-form deformation, joint, rigid bond and stretch 2.5"),
+    ("ffd, joint_fine, rigid bond", "free-form deformation, joint, rigid bond and stretch 2.5, trajectory shrunk"),
     ("neural, joint", "neural SDF, joint (abandoned)"),
     (CONTROL, "bar, reconstructed from its density field (control)"),
     ("topology, shape", "density, shape only, as a solid"),
@@ -95,7 +105,6 @@ def controls(result: geometry.Assessment, options: geometry.Options) -> dict[str
 
 def run(meshes: int = 2, edge_length: float = 2.5, *, shape_only: bool = False, only=None, log=print) -> dict:
     """Every committed design on ``meshes`` fresh meshes of ``edge_length``."""
-    options = designs.OPTIONS
     saved = designs.saved_designs()
     comparison = json.loads(designs.COMPARISON.read_text()) if designs.COMPARISON.exists() else {}
     record = comparison.get(f"{edge_length:g}", {})
@@ -104,6 +113,8 @@ def run(meshes: int = 2, edge_length: float = 2.5, *, shape_only: bool = False, 
         if name not in saved or (only and name not in only) or (name in SHAPE_ONLY and not shape_only and not only):
             continue
         shape, rows = saved[name], []
+        # A design is judged under the rules it was made under.
+        options = designs.RIGID_OPTIONS if name.endswith(designs.RIGID_SUFFIX) else designs.OPTIONS
         for index in range(meshes):
             started = time.perf_counter()
             result = geometry.assess_design(shape.backend, shape.design, shape.control, options, edge_length=edge_length)
@@ -187,6 +198,14 @@ def claims(results: dict) -> list[tuple[str, bool, str]]:
     add("the joint design made in the widened range beats the primary candidate", "ffd, joint, wide range", designs.PRIMARY)
     add("the primary candidate continued in the widened range beats the primary candidate",
         "ffd, joint_continued, wide range", designs.PRIMARY)
+    # The user's decisions of 2026-12-24: the bond rigid (no peel or shear limit), stretch to 2.5.
+    add("under the rigid-bond rules the bar's best trajectory beats its best under the earlier rules", BAR_RIGID, BAR_BEST)
+    add("the primary candidate beats the bar under the rigid-bond rules", designs.PRIMARY, BAR_RIGID)
+    for name in ("ffd, joint, rigid bond", "ffd, joint_fine, rigid bond"):
+        add(f"the joint design made under the rigid-bond rules beats the bar under them ({found.get(name, {}).get('label', name)})",
+            name, BAR_RIGID)
+        add(f"the joint design made under the rigid-bond rules beats the primary candidate ({found.get(name, {}).get('label', name)})",
+            name, designs.PRIMARY)
     for mode in ("shape", "joint", "joint_repaired"):
         add(f"the density design's solid beats the bar ({mode})", f"topology, {mode}", BAR_BEST)
         add(f"the density design's solid beats the reconstructed bar ({mode})", f"topology, {mode}", CONTROL)

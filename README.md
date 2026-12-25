@@ -181,6 +181,10 @@ Record: [`assets/designs/t4_comparison.json`](assets/designs/t4_comparison.json)
 | Free-form deformation, shape only, widened range | 288 | 30.963 +- 0.003 | 30.980 +- 0.014 (6) | +0.35 | yes |
 | Free-form deformation, joint, widened range | 288 | 31.836 +- 0.119 | 31.917 +- 0.181 (6) | | **no**: stretch 2.22 and 1.54 on 2 of 6 meshes at 1.8 mm |
 | Free-form deformation, joint, the primary candidate continued, widened range | 288 | 31.980 +- 0.292 | 32.126 +- 0.321 (6) | | **no**: stretch 2.05 to 2.76 on all 6 meshes at 1.8 mm, 1.52 on 1 of 5 at 2.5 mm |
+| Bar, its best trajectory, rigid bond and stretch 2.5 (search from Thrust 1's trajectory) | 0 | 29.343 +- 0.003 | 29.379 +- 0.019 (6) | -1.25 | yes; the search stalled |
+| Bar, its best trajectory, rigid bond and stretch 2.5 (search from the earlier best) | 0 | 30.714 +- 0.017 | 30.737 +- 0.016 (6) | +0.11 | yes, on all 11 meshes |
+| Free-form deformation, joint, rigid bond and stretch 2.5 | 288 | 32.112 +- 0.433 | 31.854 +- 0.123 (6) | | **no**: Fy at 102.2 to 102.7% on 4 of 6 meshes at 1.8 mm, 100.2% on 1 of 5 at 2.5 mm |
+| Free-form deformation, joint, rigid bond and stretch 2.5, trajectory shrunk to 0.98 | 288 | 31.678 +- 0.329 | 31.744 +- 0.239 (6) | | **no**: Fy at 100.1% and stretch 2.61 on 1 of 6 meshes at 1.8 mm |
 | Neural SDF, joint | 2,273 | 31.933 +- 0.033 | 32.397 +- 0.413 (3) | | **no**: stretch 2.0 to 2.4 at 1.8 mm |
 | Bar, reconstructed from its density field (control) | 0 | 30.533 +- 0.015 | 30.509 +- 0.032 (3) | -0.12 | yes |
 | Density, shape only, as a solid | 2,592 | 30.589 +- 0.040 | 30.620 +- 0.063 (3) | -0.01 | marginal: stretch 1.574 on 1 of 6 meshes at 1.8 mm |
@@ -191,7 +195,10 @@ Record: [`assets/designs/t4_comparison.json`](assets/designs/t4_comparison.json)
 optimized together by alternation. "Made again" and "continued" are the runs with the shape
 phase steered by the gradient of the safety limits ([below](#steering-the-shape-by-the-safety-limits));
 "widened range" are the same runs after the lattice's range was widened
-([below](#widening-the-lattices-range)).
+([below](#widening-the-lattices-range)). The "rigid bond and stretch 2.5" rows were made and
+are judged under different limits from every other row
+([below](#a-rigid-bond-and-a-stretch-limit-of-25)): no limit on peel or shear, and a stretch
+limit of 2.5 where the others have 1.5.
 
 ### The primary candidate
 
@@ -306,6 +313,44 @@ So the primary candidate is unchanged. The wider range buys information that the
 stretch limit at the mount edge then takes back; what would be needed is a shape phase that
 sees that limit on a mesh fine enough to resolve it.
 
+### A rigid bond and a stretch limit of 2.5
+
+Two decisions of the user's (2026-12-24), from the rig: the glued joint has held at loads well
+above those modelled here, so the bond is treated as rigid (peel and shear on the bonded
+faces are measured and reported but limit nothing); and a specimen is loaded fewer than ten
+times, so the stretch limit is 2.5, pointwise and averaged. These are now the default limits
+(`constraints.LIMITS`); every earlier design stays in the record judged under the limits it
+was made under (`constraints.BONDED`: stretch 1.5, peel and shear 0.65 MPa).
+[`docs/silicone-40a-limits.md`](docs/silicone-40a-limits.md) estimates about 2.0 for a single
+pull, and the material model's stiffness is constant where the data sheet's about doubles by
+a stretch of 2.5: above about 1.5 the model's forces are low. The bar's trajectory and the
+free-form-deformation joint design were made again under these limits (`t7_*`):
+
+- **The bar gains 0.11**: 30.714 +- 0.017 and 30.737 +- 0.016, inside every limit on all 11
+  meshes. The gain comes from the bond limits going: its stretch stays at 1.41 to 1.43 and
+  its peel rises to 0.58 to 0.60 MPa. This search started from the earlier best trajectory,
+  which the looser limits also admit; a search from Thrust 1's trajectory stalled against the
+  Fx limit at 29.34. The trajectory search is local and its result depends on its start.
+- **The geometry phase did more than in any earlier run**: +0.74 on the validation meshes
+  (30.413 to 31.153).
+- **The joint design is not inside every limit**, and the limit it breaks is a force, not
+  stretch or the bond: Fy at 102.2 to 102.7% on four of six meshes at 1.8 mm. With its
+  trajectory shrunk to 0.98 on 1.8 mm meshes it passed its three meshes and then read Fy at
+  100.1% and a stretch of 2.61 on one of six fresh ones; its lowest reading at 2.5 mm
+  (31.504) is also not clear of the candidate's highest by the claim rule.
+- **The design answers in two ways, depending on the mesh.** On 5 of its 11 meshes the
+  pointwise stretch is 1.51 to 1.55 and Fy is at 95% of its limit; on the other 6 the stretch
+  is 1.96 to 2.31 and Fy at 95 to 103%. log det varies by up to 1.0 between meshes at 2.5 mm.
+  The averaged stretch is 1.46 to 1.49 on every mesh: the high stretch is local. The same
+  split showed in the widened-range designs. Its cause was not examined; if the simulated
+  response is switching between two states, the specimen may do so on the rig.
+- **The stretch limit of 2.5 was not what bound.** On the optimization mesh the stretch
+  stayed at 1.43 to 1.46 through the geometry phase and the force limits were active.
+
+So the primary candidate is unchanged under these limits too: it is inside them, and it is
+above the bar made under them by the claim rule (lowest 31.45 against the bar's highest
+30.76).
+
 ### What was shown, and the control each claim survived
 
 1. **A designed shape is more informative than the bar under the same trajectory, at equal
@@ -397,10 +442,16 @@ with their reconstruction.
   optimizer's default; no design made with it is both better than the candidate and inside
   every limit.
 - The limits themselves. [`docs/silicone-40a-limits.md`](docs/silicone-40a-limits.md) is an
-  engineering estimate for Formlabs Silicone 40A from published data: it supports the stretch
-  limit of 1.5 and puts the peel and shear limits near 0.60 MPa (0.5 to 0.7, depending on the
-  adhesive), below the 0.65 used here and below the candidate's peel. It is not adopted in
-  the code and no bond was tested.
+  engineering estimate for Formlabs Silicone 40A from published data: it supports a stretch
+  limit of 1.5 for repeated loading and about 2.0 for one pull, and puts the peel and shear
+  limits near 0.60 MPa (0.5 to 0.7, depending on the adhesive). The limits now in the code
+  are the user's decisions from the rig (no bond limit, stretch 2.5); no bond strength and no
+  stretch to failure were measured here.
+- The model above a stretch of about 1.5. The material model's stiffness is constant; the
+  data sheet's rises about twofold by 2.5. Designs that use the higher limit are simulated
+  with forces that are too low there.
+- A design made under the rigid-bond limits that is inside them on every mesh, and why the
+  joint designs' response falls in two groups from mesh to mesh.
 - The primary candidate's peel margin: 0.009 MPa at 1.8 mm, on a measure that still rises
   with refinement, against an assumed limit.
 - The scatter at 1.8 mm. Every free-form-deformation design shows an occasional reading 0.1
@@ -449,7 +500,8 @@ manufacturability controls. Numbers move by a few hundredths between runs becaus
 is not reproducible.
 
 The committed designs are in [`assets/designs`](assets/designs) (`t4_*`; `t5_*` for the
-runs steered by the safety gradient; `t6_*` for those in the widened range). The `t4_*` and
+runs steered by the safety gradient; `t6_*` for those in the widened range; `t7_*` for those
+under the rigid-bond limits). The `t4_*` and
 `t5_*` designs were made with a 6 mm bound on control-point displacement and a tighter
 penalty on the displacement gradient, so the commands below no longer reproduce them: a run
 today works in the widened range. To make designs again (hours each on one RTX 4090; the
@@ -465,6 +517,8 @@ uv run python -m diff_mat_char.geometry_design.designs --topology-solid shape   
 uv run python -m diff_mat_char.geometry_design.designs --backend ffd --mode shape --steered            # with the safety gradient; also joint
 uv run python -m diff_mat_char.geometry_design.designs --backend ffd --mode joint_continued --steered  # the primary candidate continued
 uv run python -m diff_mat_char.geometry_design.designs --backend ffd --mode joint --steered --tag t6   # saved as t6_...: the widened range
+uv run python -m diff_mat_char.geometry_design.designs --bar-trajectory --tag t7 --from-best            # the bar under the rigid-bond limits
+uv run python -m diff_mat_char.geometry_design.designs --backend ffd --mode joint --tag t7             # saved as t7_...: rigid bond, stretch 2.5; then --mode joint_fine
 uv run python -m diff_mat_char.geometry_design.designs --compare                         # every saved design, fresh meshes, two sizes
 uv run python -m diff_mat_char.geometry_design.designs --extend 6                        # more 1.8 mm meshes for the candidate and the bar
 uv run python -m diff_mat_char.geometry_design.designs --ablation                        # the table

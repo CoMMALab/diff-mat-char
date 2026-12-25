@@ -1,5 +1,7 @@
 """Thrust 5, step 2: the safety measures as smooth functions with derivatives (no simulation)."""
 
+import dataclasses
+
 import numpy as np
 import pytest
 
@@ -26,14 +28,14 @@ def _frames(rest, count=3):
 
 def test_the_hard_maxima_of_the_readings_are_the_safety_measures(bar):
     positions = _frames(np.asarray(bar.rest_positions))
-    smooth = safety_gradient.SmoothSafety(bar, sharpness=160.0, kind="lse")
-    expected = safety.limit_usage(safety.SafetyMeasures(bar).over(positions), constraints.LIMITS)
+    smooth = safety_gradient.SmoothSafety(bar, constraints.BONDED, sharpness=160.0, kind="lse")
+    expected = safety.limit_usage(safety.SafetyMeasures(bar).over(positions), constraints.BONDED)
     np.testing.assert_allclose(smooth.read(positions).exact(), expected, rtol=1e-12)
 
 
 def test_the_two_smooth_maxima_bracket_the_hard_one_and_close_on_it_as_they_sharpen(bar):
     positions = _frames(np.asarray(bar.rest_positions))
-    found = safety_gradient.SmoothSafety(bar).read(positions)
+    found = safety_gradient.SmoothSafety(bar, constraints.BONDED).read(positions)
     exact = found.exact()
     gaps = []
     for sharpness in (40.0, 160.0, 640.0):
@@ -47,7 +49,7 @@ def test_the_two_smooth_maxima_bracket_the_hard_one_and_close_on_it_as_they_shar
 def test_the_gradients_match_finite_differences_of_the_same_smooth_function(bar, kind):
     rest = np.asarray(bar.rest_positions)
     positions = _frames(rest)
-    smooth = safety_gradient.SmoothSafety(bar, sharpness=40.0, kind=kind)
+    smooth = safety_gradient.SmoothSafety(bar, constraints.BONDED, sharpness=40.0, kind=kind)
     found = smooth.read(positions)
     masks, references = smooth._masks(found)
     value, d_positions, d_rest = smooth.value_and_gradients(positions, masks=masks, references=references)
@@ -73,7 +75,7 @@ def test_the_gradients_match_finite_differences_of_the_same_smooth_function(bar,
 def test_entries_far_below_the_maximum_are_left_out_and_cost_nothing():
     bar = specimen_module.load_beam(5.0, quadratic=True)
     positions = _frames(np.asarray(bar.rest_positions))
-    sharp = safety_gradient.SmoothSafety(bar, sharpness=640.0, kind="lse")
+    sharp = safety_gradient.SmoothSafety(bar, constraints.BONDED, sharpness=640.0, kind="lse")
     found = sharp.read(positions)
     masks, _ = sharp._masks(found)
     assert masks[0].sum() < masks[0].size  # the window cuts
@@ -114,7 +116,7 @@ def test_the_adjoint_carries_each_smooth_measure_to_the_ffd_design_variables():
     control = 8.0 * np.array([[0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.4, -0.3, 0.6, 0.01, -0.012, 0.015]])
     spline = PoseSpline(jnp.asarray(control), duration=10 * 2.0e-3)
     base = realization.specimen
-    smooth = safety_gradient.SmoothSafety(base)
+    smooth = safety_gradient.SmoothSafety(base, constraints.BONDED)
 
     def usage(at):
         moved = base.with_rest_positions(realization.nodes(at))
@@ -143,7 +145,7 @@ def test_a_charge_is_zero_below_its_level_and_its_gradient_is_the_measures_weigh
     bar = specimen_module.load_beam(5.0, quadratic=True)
     rest = np.asarray(bar.rest_positions)
     positions = _frames(rest)
-    smooth = safety_gradient.SmoothSafety(bar)
+    smooth = safety_gradient.SmoothSafety(bar, constraints.BONDED)
     values, d_positions, d_rest = smooth.value_and_gradients(positions)
     assert safety_gradient.charge(smooth, 5.0, values.max() + 0.1)(positions, rest)[0] == 0.0
     level, record = values - np.array([0.1, 0.0, 0.2]), {}
@@ -174,7 +176,7 @@ def test_with_the_option_the_optimizers_merit_charges_the_smooth_usages_it_diffe
     backend = ffd.FreeFormDeformation()
     control = geometry.optimize.load_controls(geometry.optimize.DESIGN_PATH)["optimized"]
     options = geometry.Options(edge_length=5.0, quadratic=True, updates=3, evaluations=4, equal_volume=True,
-                               safety_gradient=True, safety_target=0.5)
+                               safety_gradient=True, safety_target=0.5, limits=constraints.BONDED)
     assert geometry.Options().safety_gradient  # the default since the close of Thrust 5
     history = geometry.optimize_shape(backend, backend.bar(), control, options, log=lambda *_: None).history
     assert len(history) >= 2
@@ -188,3 +190,18 @@ def test_with_the_option_the_optimizers_merit_charges_the_smooth_usages_it_diffe
     off = geometry.optimize_shape(backend, backend.bar(), control, dataclasses.replace(options, safety_gradient=False, evaluations=1),
                                   log=lambda *_: None).history
     assert off[0]["smooth_safety_use"] is None
+
+
+def test_a_measure_without_a_limit_is_switched_off(bar):
+    """The bond treated as rigid (no peel or shear limit): those usages and their gradients are
+    zero and finite, and the stretch is what it is with the limits in place."""
+    positions = _frames(np.asarray(bar.rest_positions))
+    rigid = safety_gradient.SmoothSafety(bar)  # constraints.LIMITS: no peel or shear limit
+    bonded = safety_gradient.SmoothSafety(bar, dataclasses.replace(constraints.LIMITS, max_peel=0.65, max_shear=0.65))
+    values, d_positions, d_rest = rigid.value_and_gradients(positions)
+    assert np.all(np.isfinite(values)) and np.all(values[1:] == 0.0)
+    assert not d_positions[1:].any() and not d_rest[1:].any()
+    reference = bonded.value_and_gradients(positions)
+    assert values[0] == pytest.approx(reference[0][0], rel=1e-12) and reference[0][1] > 0.0
+    np.testing.assert_allclose(d_rest[0], reference[2][0], atol=1e-12)
+    np.testing.assert_allclose(rigid.usage(positions), values, atol=1e-12)

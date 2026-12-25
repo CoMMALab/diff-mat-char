@@ -96,7 +96,7 @@ class Options:
     # Where the costs start to act, inside the hard limits, and how hard.
     wrench_target: float = 0.97
     wrench_weight: float = 2.0e3
-    stretch_target: float = 1.45
+    stretch_target: float = 2.35  # 90% of the way from 1 to the limit (2.5), as 1.45 was for 1.5
     stretch_weight: float = 2.0e3
     #: The mesh-convergent measures of ``safety`` (nonlocal stretch, peel, shear), as a fraction
     #: of their limits. The trajectory phase keeps them under this target. The shape phase

@@ -91,6 +91,9 @@ def test_the_measures_are_hard_limits_of_an_assessment():
     from diff_mat_char.geometry_design import constraints, optimize_geometry
 
     options = optimize_geometry.Options()
+    # The bond is treated as rigid by default; the test judges under the limits with a bond strength.
+    assert (options.hard_limits.max_nonlocal_stretch, options.hard_limits.max_peel, options.hard_limits.max_shear) == (2.5, np.inf, np.inf)
+    options = optimize_geometry.Options(limits=constraints.BONDED)
     limits = options.hard_limits
     assert (limits.max_nonlocal_stretch, limits.max_peel, limits.max_shear) == (1.5, 0.65, 0.65)
     good = constraints.GeometryReport(0.0, 5.0, 1.0, 8.0, 1, True, 0.005)

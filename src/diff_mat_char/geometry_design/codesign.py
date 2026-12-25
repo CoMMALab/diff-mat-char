@@ -61,7 +61,7 @@ class ShapeDesignProblem(optimize.DesignProblem):
 
     config: sdf.SDFConfig = field(default_factory=sdf.SDFConfig)
     wrench_target: float = 0.97
-    stretch_target: float = 1.45
+    stretch_target: float = 2.35
     safety_target: float = 0.9
     hard: constraints.Limits = constraints.LIMITS
 

@@ -606,3 +606,67 @@ adhesive and primer the rig uses; whether to adopt 0.60 and repair the candidate
 their commands (they were made in the 6 mm range). Joint designs keep failing the pointwise
 stretch limit at the mount edge at 1.8 mm after passing at 2.5 mm; the shape phase does not
 see that limit at a resolving mesh size.
+
+## After the steps: a rigid bond and a stretch limit of 2.5 (2026-12-24 to 25)
+
+The user, on the open questions: the adhesive is Gorilla glue; the joint has held at loads
+well above those modelled, so treat the bond as rigid; a specimen sees fewer than ten cycles,
+so stretch 2.5. My reservations (estimate about 2.0 for one pull; constant model stiffness
+against a data-sheet stiffness that doubles by 2.5) were stated and are in
+`docs/silicone-40a-limits.md`, "Decisions taken after this estimate".
+
+**Changes.**
+- `constraints.LIMITS`: stretch 2.5, averaged stretch 2.5, peel and shear infinite.
+  `constraints.BONDED` holds the earlier limits (1.5, 1.5, 0.65, 0.65).
+- `Options.stretch_target` 1.45 -> 2.35 (90% of the way from 1 to the limit, as before).
+  `designs.OPTIONS` and `STEERED` pin `BONDED` and 1.45: everything up to `t6_*` is judged as
+  it was made. `designs.RIGID_OPTIONS` (tag `t7`, rows ending ", rigid bond") uses `LIMITS`.
+- `SmoothSafety`: a measure with an infinite limit is switched off (usage and gradient zero);
+  it gave NaN before. Test added.
+- `designs --bar-trajectory --tag t7 --from-best`: the bar's search started from the earlier
+  best trajectory. `--mode joint_fine` now repairs under the options of its tag (it used
+  `OPTIONS` whatever the tag; harmless for `t6`, wrong for `t7`).
+- The demo judges ", rigid bond" rows under `RIGID_OPTIONS`; three rows and six claims added.
+
+**A mistake on the way.** The first `t7` runs (bar 71 min, joint stopped in its geometry
+phase) ran with the rigid bond but the stretch limit still at 1.5: the edit to 2.5 had not
+been made. Found from the log (stretch held at 1.45), stopped, set aside on linbox03 in
+`~/t5logs/stretch15/`, not in the record. Its bar search read 30.365 on validation.
+
+**Runs (linbox03; logs in `runs/t5logs/linbox03/`), fresh meshes 5 x 2.5 mm and 6 x 1.8 mm.**
+
+| Design | 2.5 mm | 1.8 mm | Inside every limit |
+|---|---|---|---|
+| bar, search from Thrust 1's trajectory | 29.343 +- 0.003 | 29.379 +- 0.019 | yes |
+| bar, search from the earlier best | 30.714 +- 0.017 | 30.737 +- 0.016 | yes |
+| ffd joint from the bar | 32.112 +- 0.433 | 31.854 +- 0.123 | no: Fy 100.2% (1 of 5); Fy 102.2 to 102.7% (4 of 6) |
+| the same, trajectory at 0.98 | 31.678 +- 0.329 | 31.744 +- 0.239 | no: Fy 100.1% and stretch 2.614 on 1 of 6 at 1.8 mm |
+
+- The bar's search from Thrust 1's trajectory stalled against Fx (optimization mesh 29.718);
+  under the stretch-1.5 run above the same search reached 30.446. The trajectory search is
+  local; the bar to beat is the search from the earlier best.
+- Joint run: trajectory 29.533 -> 30.505; geometry phase 30.413 -> 31.153 on validation
+  (nine validations retained, the tenth not); trajectory 31.157 -> 31.656; own validation
+  32.104 (sd 0.547: 31.77, 31.80, 32.74). Stretch on the optimization mesh 1.43 to 1.46
+  throughout: the force limits bound, not the stretch limit.
+- Repair at 1.8 mm: scale 1.000 31.931 (sd 0.140), Fy 101.2 to 103.9% and a stretch of 2.544;
+  scale 0.980 31.901 (sd 0.557), inside on its three meshes.
+- Two groups of meshes: pointwise stretch 1.51 to 1.55 with Fy at 95% (5 of the unrepaired
+  design's 11), or 1.96 to 2.31 with Fy 95 to 103% (6 of 11). Averaged stretch 1.46 to 1.49
+  everywhere. Peel 0.64 to 0.70 MPa, shear 0.53 to 0.67. Cause not examined.
+- **By the claim rule the primary candidate is unchanged**, under these limits as under the
+  earlier ones: it is inside them (they are looser), lowest 31.458 / 31.481 against the new
+  bar's highest 30.743 / 30.756.
+
+**What the next iteration must know.** The default limits are now the rigid-bond ones; code
+that means the earlier limits must say `constraints.BONDED`. The two-group response is the
+open problem: every joint design from the widened range shows it, under either set of limits.
+
+**Checks.** The suite on this code: 340 passed, 5 skipped, the 9 known errors, the known
+legacy failure in `tests/test_gpu.py`, and one new failure, 86 min
+(`runs/t5logs/suite_rigid.log`). The new failure was
+`test_usage_is_measured_against_the_targets_and_includes_the_stretch`: its fixture took the
+default limits and expected peel and shear to be in use. The fixture now takes
+`constraints.BONDED`; `tests/test_geometry_design_codesign.py`, `..._demo.py` and
+`..._solid.py` rerun: 17 passed. The whole suite was not run again after that one-test
+change. The clean-checkout demo was NOT rerun.
