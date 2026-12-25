@@ -19,6 +19,7 @@ stretch and the deformation determinant measured three ways:
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import re
 import subprocess
@@ -185,6 +186,43 @@ def measure(shape, edge_length: float, options: geometry.Options = designs.OPTIO
     return out
 
 
+def rerun(path, dt: float, *, name: str | None = None, options: geometry.Options = designs.OPTIONS) -> dict:
+    """The rollout of a saved mesh again with another time step (same mesh, same trajectory in time).
+
+    Rebuilds the specimen from the saved arrays, so the mesh is exactly the saved one. Returns
+    per-step node measures; ``name`` is the saved design whose trajectory is used (default:
+    the control saved with the mesh).
+    """
+    from diff_mat_char.experiment_design import specimen as specimen_module
+    from diff_mat_char.experiment_design.specimen import assemble_specimen, lame_parameters
+
+    saved = np.load(path)
+    corners = int(saved["vertices"])
+    rest, tets = saved["rest"], saved["tets"]
+    mu, lam = lame_parameters(specimen_module.YOUNGS_MODULUS, specimen_module.POISSON_RATIO)
+    base, moving = saved["base_vertices"], saved["moving_vertices"]
+    specimen = assemble_specimen(rest[:corners], tets[:, :4], base[base < corners], moving[moving < corners],
+                                 mu=mu, lam=lam, dt=dt, quadratic=tets.shape[1] == 10)
+    if not np.array_equal(np.asarray(specimen.problem.mesh.tets), tets):
+        raise RuntimeError("the rebuilt mesh does not number its nodes as the saved one")
+    frame = designs.saved_designs()[name].backend.frame if name else None
+    length = float(rest[:, 2].max()) if frame is None else frame.length
+    specimen = dataclasses.replace(specimen, moving_center=np.array([0.0, 0.0, length]))
+    spline = geometry._spline(saved["control"], options)
+    started = time.perf_counter()
+    run = rollout.roll_out(specimen, spline.targets(rest[specimen.moving_vertices], specimen.moving_center, dt))
+    seconds = time.perf_counter() - started
+    positions = np.asarray(run.positions)
+    at_nodes = shape_gradients(rest, tets, _node_points())
+    measures = safety.SafetyMeasures(specimen)
+    det = np.array([np.linalg.det(deformation_gradients(at_nodes, tets, frame_)).min() for frame_ in positions])
+    return {"dt": dt, "steps": positions.shape[0] - 1, "times": dt * np.arange(positions.shape[0]),
+            "det_min_all_nodes": det, "nonlocal_compression": np.array([measures.compression(f) for f in positions]),
+            "nonlocal_stretch": np.array([measures.stretch(f) for f in positions]),
+            "passes": np.asarray(run.passes), "residuals": np.asarray(run.residuals), "seconds": seconds,
+            "final": positions[-1]}
+
+
 def summary(found: dict) -> dict:
     """The scalars of one measurement, for the index and the log."""
     out = {key: float(found[key]) for key in ("edge_length", "log_det", "seconds_mesh", "seconds_tangent",
@@ -214,13 +252,29 @@ def slug(name: str) -> str:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--design", nargs="+", required=True, help="names as designs.saved_designs gives them")
+    parser.add_argument("--design", nargs="+", default=[], help="names as designs.saved_designs gives them")
     parser.add_argument("--sizes", type=float, nargs="+", default=[2.5])
     parser.add_argument("--repeats", type=int, default=10)
     parser.add_argument("--keep-every", type=int, default=None,
                         help="keep every n-th configuration (default: all down to 2.5 mm, every 4th below)")
     parser.add_argument("--out", type=Path, default=OUT)
+    parser.add_argument("--rerun", type=Path, nargs="+", help="saved mesh files to roll out again (with --dt)")
+    parser.add_argument("--dt", type=float, nargs="+", default=[0.02, 0.01, 0.005])
     args = parser.parse_args()
+    for path in args.rerun or []:
+        for dt in args.dt:
+            found = rerun(path, dt)
+            inverted = np.where(found["det_min_all_nodes"] < 0.0)[0]
+            first = "never" if inverted.size == 0 else f"t = {found['times'][inverted[0]]:.3f} s"
+            print(f"{path} | dt {dt:g}: {found['steps']} steps, min node det {found['det_min_all_nodes'].min():+.3f}, "
+                  f"inverted first at {first}, compression {found['nonlocal_compression'].min():.3f}, "
+                  f"stretch {found['nonlocal_stretch'].max():.3f}, passes {int(found['passes'].sum())} "
+                  f"(max {int(found['passes'].max())}), residual {float(found['residuals'].max()):.1e}, "
+                  f"{found['seconds']:.0f} s", flush=True)
+            (path.parent / "rerun").mkdir(exist_ok=True)
+            np.savez_compressed(path.parent / "rerun" / f"{path.stem}_dt{dt:g}.npz", **found)
+    if args.rerun:
+        return
     saved = designs.saved_designs()
     for name in args.design:
         if name not in saved:

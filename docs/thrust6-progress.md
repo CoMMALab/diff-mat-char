@@ -501,3 +501,35 @@ Addendum to 2b (same block, Poisson ratio 0.499 instead of 0.45): no threshold a
 two elements through the height, 0.472 with four, 0.487 with six. The nearly incompressible
 block is stable to deeper compression at a given mesh and approaches its limit more slowly;
 the trend with refinement is the same.
+
+## Step 3 (started): the collapse does not depend on the time step (2026-12-25)
+
+`diagnose --rerun FILE --dt ...` rebuilds the specimen from a saved mesh file (exactly the
+saved mesh, checked node for node) and rolls the same trajectory out with another time step.
+Rigid-bond joint design, four saved 2.5 mm meshes:
+
+| Mesh | dt 0.02 s (100 steps) | dt 0.01 s (200) | dt 0.005 s (400) |
+|---|---|---|---|
+| 1 (collapsed) | node det -0.595, first inverted at 1.360 s | -0.597, 1.360 s | -0.614, 1.355 s |
+| 7 (collapsed) | -0.334, 1.340 s | -0.334, 1.330 s | -0.335, 1.330 s |
+| 6 (near collapse) | +0.124, never | +0.124, never | +0.124, never |
+| 2 (clean) | +0.433, never | +0.433, never | (running) |
+
+- The rerun at 0.02 s reproduces the original run to the printed digits (-0.595, -0.334,
+  0.124, 0.433): the rollout is repeatable on a given mesh.
+- A mesh that collapses does so at the same physical time (within one step) and to the same
+  depth at all three time steps; a mesh that does not collapse does not at any of them. The
+  event is a property of the mesh and the load path, not of the time integration.
+- Averaged compression (5 mm) over the trajectory: 0.443 and 0.450 on the collapsed meshes,
+  0.628 and 0.636 on the others, the same at every time step.
+- Cost: 20, 33 to 34 and 58 to 60 s per rollout at 2.5 mm (787, 1218 and 2202 passes).
+
+The bar at 1.8 mm (three meshes, this machine): log det 30.593, 30.624, 30.612; stretch
+corner 1.407 to 1.418; Fy 95.5 to 95.7%; no inverted node (minimum node determinant 0.381,
+0.011, 0.038, at the corner of the clamped face). The bar's spread at 1.8 mm (0.031) is
+twice that at 2.5 mm (0.016).
+
+"ffd, joint_fine, rigid bond" at 2.5 mm, all ten meshes: eight at log det 31.501 to 31.527,
+two outliers at 32.525 (node det -0.366) and 32.039 (node det +0.240, node stretch 1.729),
+both with corner stretch 1.51 to 1.53 and Fy 92.3 to 92.6%, inside every limit as judged
+today.
