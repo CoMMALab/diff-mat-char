@@ -463,3 +463,36 @@ rigid-bond design 0.31. These are pointwise node values next to a clamped zone, 
 strain concentrates, so they overstate the compression of the surface at the scale of a
 crease; a compression measure for the design problem has to be averaged the way the stretch
 is (Step 4), and its limit is a decision for the user.
+
+## Step 4 groundwork: a compression measure, measured before it is defined (2026-12-25)
+
+Scratch analysis on the saved rollouts: the smallest principal stretch of the element-mean
+deformation gradient, pointwise (r = 0) and averaged by rest volume over a radius r around
+each element (the same operator as the averaged stretch of `safety.py`), over all elements,
+mounting zones included. "Before" is the minimum over steps 0 to 65 (before any collapse),
+"whole" over the trajectory.
+
+| Design, size (meshes) | r = 0, before | r = 5 mm, before | r = 5 mm, whole | r = 2.5 mm, whole | r = 1.5 mm, whole |
+|---|---|---|---|---|---|
+| bar, 2.5 mm (3) | 0.532 to 0.540 | 0.697 to 0.698 | 0.690 to 0.692 | 0.630 to 0.635 | 0.583 to 0.590 |
+| primary, 2.5 mm (3) | 0.488 to 0.492 | 0.655 to 0.659 | 0.653 to 0.657 | 0.589 to 0.592 | 0.525 to 0.552 |
+| primary, 1.8 mm (3) | 0.216 to 0.468 | 0.641 to 0.649 | 0.640 to 0.646 | 0.566 to 0.584 | 0.448 to 0.557 |
+| rigid bond, 2.5 mm, not collapsed (6) | 0.453 to 0.489 | 0.648 to 0.655 | 0.627 to 0.636 | 0.543 to 0.567 | 0.494 to 0.522 |
+| rigid bond, 2.5 mm, collapsed (2) | 0.436 to 0.478 | 0.649 to 0.650 | 0.443 to 0.450 | 0.003 to 0.029 | 0.034 to 0.057 |
+| rigid bond, 1.8 mm, all collapsed (3) | 0.168 to 0.432 | 0.632 to 0.640 | 0.355 to 0.583 | 0.001 to 0.190 | 0.000 to 0.046 |
+
+- The pointwise value does not converge (0.49 at 2.5 mm, 0.22 to 0.47 at 1.8 mm on the same
+  design): it sits at the corner singularity of the clamped face. It cannot carry a limit.
+- The 5 mm average is consistent between meshes to about 0.005 at one size and drifts by
+  about 0.01 from 2.5 to 1.8 mm. Smaller radii drift more.
+- On it the three designs order as bar 0.69, primary 0.64 to 0.66, rigid bond 0.63 before it
+  collapses. The collapse appears between 0.63 and 0.65 on this measure, which happens to be
+  the plane-strain creasing stretch (0.65).
+- **The primary candidate sits at the edge of the regime**, not safely outside it: 0.653 to
+  0.657 at 2.5 mm and 0.640 to 0.646 at 1.8 mm. Its clean record at 2.5 mm and its single
+  inverted element at the clamped corner at 1.8 mm are consistent with that.
+
+Not yet done: the measure as code in `safety.py` and `diagnose.py`, its smooth form and
+gradient, its convergence over all sizes (5 to 1.8 mm), and the limit value (a decision for
+the user; the candidates are the creasing stretch 0.65 and the wrinkling stretch 0.54, on
+the 5 mm average).
