@@ -290,3 +290,26 @@ Two remedies follow, to be weighed in Steps 2 and 4, neither taken yet:
 2. limit compression in the design problem (smallest principal stretch or determinant at the
    nodes, mounting zone edge included), so that designs stay out of the regime. The bar sits
    at 0.62, the primary candidate at 0.41 to 0.47, the collapsing design at 0.31.
+
+### Step 1, sixth result: 1.8 mm, and the rigid-bond bar (2026-12-25)
+
+"ffd, joint, rigid bond" at 1.8 mm, five meshes (four on this machine in
+`runs/thrust6/diagnose_local`, one on linbox03):
+
+| Mesh | log det | stretch corner / quadrature / nodes | min det at quadrature / nodes | Fy use | most passes in a step |
+|---|---|---|---|---|---|
+| linbox03 0 | 31.876 | 2.309 / 2.346 / 2.888 | 0.190 / -0.095 | 1.014 | 63 |
+| local 0 | 31.769 | 1.551 / 1.681 / 2.153 | 0.268 / -0.260 | 0.948 | 93 |
+| local 1 | 31.654 | 1.512 / 1.637 / 1.896 | 0.240 / -0.056 | 0.948 | 31 |
+| local 2 | 31.794 | 2.665 / 2.288 / 2.874 | 0.232 / -0.186 | 1.032 | 49 |
+| local 3 | 33.249 | 2.252 / 2.363 / 3.166 | 0.262 / -0.264 | 1.020 | 55 |
+
+- All five meshes have elements inverted at a node (2 of 10 at 2.5 mm). The collapse becomes
+  the rule as the mesh is refined, not the exception.
+- On two of the five the corner reading (1.51 to 1.55, the measure the limit is judged by)
+  shows nothing, while the nodes read 1.9 to 2.2 and a negative determinant. At this size
+  the corner measure under-reports.
+- The log det ranges from 31.65 to 33.25: a spread of 1.6 on one design.
+
+"bar, its best trajectory, continued, rigid bond", nine 2.5 mm meshes: log det 30.703 to
+30.725, minimum node determinant 0.528 to 0.545, Fy 94.9 to 95.1%, no collapse.
