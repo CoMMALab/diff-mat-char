@@ -419,3 +419,18 @@ a property of the model that converges with the mesh (and the physical specimen 
 into self-contact). The integration rule changes how the post-instability state looks, not
 whether it happens. **The design problem has to keep the specimen above the threshold; a
 finer integration rule does not cure it.**
+
+### 2c. The audit as committed code (2026-12-25)
+
+`src/diff_mat_char/geometry_design/element_audit.py` holds the three problems (the
+free-surface block, the held cube, the patch re-solve of a saved rollout) with the solver's
+energy density and both rules; `tests/test_geometry_design_element_audit.py` pins: the
+density equals diff-vbd's on random states including inverted ones; the two rules agree on a
+homogeneous state and differ on a folded element; the free-surface thresholds 0.4694 and
+0.5136 (two and four elements through the height) and their order; the held cube has no
+second equilibrium at a stretch of 0.3 with either rule. 4 passed (with the 3 of `diagnose`:
+7 passed in 35 s). The committed patch re-solve reproduces the scratch numbers on mesh 2
+(4-point from step 60: node determinant -0.088, 3 elements inverted; 32-point: 0.744, none).
+
+    uv run python -m diff_mat_char.geometry_design.element_audit --threshold 2 4 6 8
+    uv run python -m diff_mat_char.geometry_design.element_audit --patch runs/thrust6/diagnose/ffd_joint_rigid_bond/2.5/mesh_002.npz --step 100 --start-step 60
