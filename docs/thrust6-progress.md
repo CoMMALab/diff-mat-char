@@ -727,3 +727,23 @@ the safety target on the 5 mm mesh (usage 0.9, compression 0.685) lands near 0.6
 outside the limit; the validation meshes and the repair catch that today, at the price of a
 scaled-down trajectory. A margin measured from this offset is a candidate for the
 "conservative single-mesh" formulation of Step 6; not applied yet.
+
+### Run 1: the primary candidate's shape with its trajectory repaired under the compression limit (2026-12-28)
+
+`designs --backend ffd --mode joint_fine --tag t8 --from-tag t4`, three fresh 1.8 mm meshes per
+attempt, 100 minutes in all. Saved as `assets/designs/t8_ffd_joint_fine.*` ("ffd, joint_fine,
+compression limit").
+
+| Trajectory scale | log det (sd), 1.8 mm | compression | verdict |
+|---|---|---|---|
+| 1.000 | 31.481 (0.012) | 0.647, 0.643, 0.649 | outside on all three |
+| 0.980 | 31.355 (0.003) | one mesh at 0.650 (below the limit in the next digit) | outside on one |
+| 0.960 | 31.226 (0.014): 31.218, 31.217, 31.241 | inside | inside every limit |
+
+- Obeying the compression limit costs the primary candidate 0.26 in log det (31.48 to 31.23):
+  each 2% of trajectory scale is worth about 0.13.
+- At 31.23 it is still about 0.5 above the bar under the same rules (30.70 to 30.73 at
+  2.5 mm, 30.737 +- 0.016 on the six 1.8 mm meshes of the earlier record). This is three
+  meshes at one size; the claim rule needs it on fresh meshes at both sizes, not done yet.
+- Run 2 (continuation from the primary candidate at scale 0.96, compression steering the
+  shape phase) started at 03:05 on this machine: `runs/t6logs/t8_continued.log`.
