@@ -33,7 +33,7 @@ def test_a_design_is_saved_and_read_back(tmp_path):
 
 
 def test_the_shape_problem_reports_four_more_constraints_than_thrust_1():
-    assert codesign.CONSTRAINT_NAMES == optimize.CONSTRAINT_NAMES + ("stretch", "nonlocal stretch", "peel", "shear")
+    assert codesign.CONSTRAINT_NAMES == optimize.CONSTRAINT_NAMES + ("stretch", "nonlocal stretch", "peel", "shear", "compression")
 
 
 def test_a_shape_of_any_backend_is_saved_and_read_back(tmp_path):
@@ -64,7 +64,7 @@ def test_usage_is_measured_against_the_targets_and_includes_the_stretch(bar_prob
     control = _thrust_1()
     evaluation = problem.evaluate(control)
     plain = optimize.DesignProblem(built.specimen, duration=COARSE.duration).evaluate(control)
-    assert evaluation.usage.shape == (12,)
+    assert evaluation.usage.shape == (13,)
     assert evaluation.log_det == pytest.approx(plain.log_det, abs=1e-6)
     np.testing.assert_allclose(evaluation.usage[:6], plain.usage[:6] / 0.8, rtol=1e-6)
     np.testing.assert_allclose(evaluation.usage[6:8], plain.usage[6:8], rtol=1e-12)  # motion: no margin
@@ -74,8 +74,9 @@ def test_usage_is_measured_against_the_targets_and_includes_the_stretch(bar_prob
     from diff_mat_char.geometry_design import safety
 
     safe = safety.trajectory_safety(built.specimen, problem.spline(control))
-    np.testing.assert_allclose(evaluation.usage[9:], safety.limit_usage(safe, constraints.BONDED) / 0.9, rtol=1e-6)
-    assert np.all(evaluation.usage[9:] > 0.3)
+    np.testing.assert_allclose(evaluation.usage[9:12], safety.limit_usage(safe, constraints.BONDED) / 0.9, rtol=1e-6)
+    assert evaluation.usage[12] == 0.0  # no compression limit under the limits of Thrusts 4 and 5
+    assert np.all(evaluation.usage[9:12] > 0.3)
     # Thrust 1's trajectory uses about 88% of the wrench limit on a quadratic 5 mm mesh: over an 80% target.
     assert plain.feasible and not evaluation.feasible
 

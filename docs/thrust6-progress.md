@@ -658,3 +658,27 @@ every fourth step is kept, so those minima can only be too high):
   not stopped, so a design must be judged at 1.8 mm, as the stretch already is.
 - The limit separates what the earlier limits could not: every mesh whose log det was
   inflated by a collapse is below 0.65.
+
+### The compression in the optimizer and in the trajectory problem (2026-12-28)
+
+- Suite on `2c91206` (this machine, 66 min): **362 passed, 5 skipped, the 9 known errors, no
+  failure** (the legacy GPU test passed this time, and both mesh-dependent finite-difference
+  tests passed).
+- `optimize_geometry.optimize_shape`: where the limits carry a compression limit and the
+  safety gradient is on, the smooth compression is charged beyond the safety target with the
+  safety gradient's weight, inside the objective and with its gradient, beside the three
+  measures; without the gradient it joins the after-the-fact charge. Each row records
+  `compression_use` and `smooth_compression_use`, and the log prints the compression.
+- `codesign.ShapeDesignProblem`: the usage vector has a thirteenth entry, "compression",
+  against the safety target; it is exactly 0 under limits without a compression limit, so
+  trajectory searches under the earlier limits follow the same path.
+- Adjoint check (`test_the_adjoint_carries_the_smooth_compression_to_the_ffd_design_variables`):
+  the smooth compression usage as a state cost of the information gradient, pulled back
+  through the FFD map, against central differences of full rollouts on the same mesh, three
+  directions, within 2e-4 relative: passed.
+- Tests of the three affected files: 38 passed and 2 failed at first; both were the tests'
+  own expectations. One asserted twelve usage entries (now thirteen). The other compared a
+  derivative of 6.3e-5 with its central difference to 1e-6 relative and missed by a
+  difference of 1.05e-10, which is the round-off of the difference itself (values of order
+  1, step 1e-6); it now also allows 3e-10 absolute, with that reasoning written in the
+  test. After the two changes: 12 passed (the affected tests), with the 38 unchanged.

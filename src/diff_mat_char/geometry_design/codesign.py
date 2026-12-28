@@ -45,15 +45,16 @@ JOINT_PATH = DESIGNS / "joint_d_optimal.npz"
 BAR_TRAJECTORY_PATH = DESIGNS / "bar_trajectory_d_optimal.json"
 
 #: Names of the constraints a shape's trajectory problem reports, in order.
-CONSTRAINT_NAMES = optimize.CONSTRAINT_NAMES + ("stretch",) + safety.NAMES
+CONSTRAINT_NAMES = optimize.CONSTRAINT_NAMES + ("stretch",) + safety.NAMES + ("compression",)
 
 
 @dataclass
 class ShapeDesignProblem(optimize.DesignProblem):
     """Thrust 1's trajectory problem on a specimen of any shape, with the stretch and safety limits.
 
-    ``usage`` of an evaluation has twelve entries (``CONSTRAINT_NAMES``). The six wrench
-    components, the stretch of the designable part and the three measures of ``safety`` are
+    ``usage`` of an evaluation has thirteen entries (``CONSTRAINT_NAMES``; the last, the
+    compression, is 0 under limits without a compression limit, as before Thrust 6). The six wrench
+    components, the stretch of the designable part and the measures of ``safety`` are
     measured against their *targets* (the limit times ``wrench_target``; ``stretch_target``;
     the limit times ``safety_target``), so ``feasible`` here means inside the targets. The
     hard limits themselves are checked on fresh meshes by ``optimize_geometry.assess_design``.
@@ -101,7 +102,8 @@ class ShapeDesignProblem(optimize.DesignProblem):
             safety_use = safety.limit_usage(safe, self.hard) / self.safety_target
             evaluation = optimize.Evaluation(
                 control, information.log_det(info), info,
-                np.concatenate([wrench_use, [speed, acceleration, stretch_use], safety_use]), result.wrenches)
+                np.concatenate([wrench_use, [speed, acceleration, stretch_use], safety_use,
+                                [safety.compression_usage(safe, self.hard) / self.safety_target]]), result.wrenches)
         self.evaluations.append(evaluation)
         return evaluation
 

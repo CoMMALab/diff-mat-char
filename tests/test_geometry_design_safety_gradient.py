@@ -142,7 +142,10 @@ def test_the_compression_gradients_match_finite_differences(bar, kind):
             return smooth.value_and_gradients(positions + scale * direction, mask=mask, reference=reference)[0]
 
         difference = (at(step) - at(-step)) / (2.0 * step)
-        np.testing.assert_allclose(np.vdot(gradient, direction), difference, rtol=1.0e-6)
+        # The usage is of order 1 and the step 1e-6, so the central difference carries a
+        # round-off of about 1e-16 / 1e-6 = 1e-10 in absolute terms; a derivative as small as
+        # 6e-5 (the weighted mean along rest positions, measured) is known no better than that.
+        np.testing.assert_allclose(np.vdot(gradient, direction), difference, rtol=1.0e-6, atol=3.0e-10)
 
 
 def test_without_a_limit_the_compression_is_switched_off(bar):
@@ -210,6 +213,55 @@ def test_the_adjoint_carries_each_smooth_measure_to_the_ffd_design_variables():
         numeric = (usage(design + step * direction) - usage(design - step * direction)) / (2.0 * step)
         analytic = np.array([gradient @ direction for gradient in gradients])
         assert np.all(np.abs(analytic - numeric) < 2.0e-4 * np.abs(numeric)), (seed, analytic, numeric)
+
+
+@pytest.mark.cuda
+def test_the_adjoint_carries_the_smooth_compression_to_the_ffd_design_variables():
+    """As the test above, for the compression of Thrust 6: its smooth usage as a ``state_cost``,
+    pulled back through the free-form-deformation map, against a central difference of full
+    rollouts on the same mesh. Held to the same 2e-4."""
+    import jax.numpy as jnp
+
+    from diff_mat_char.experiment_design import rollout
+    from diff_mat_char.experiment_design.trajectory import PoseSpline
+    from diff_mat_char.geometry_design import backend as backends
+    from diff_mat_char.geometry_design import ffd, information_gradient, tetmesh
+
+    backend = ffd.FreeFormDeformation()
+    bar = specimen_module.load_beam(5.0, dt=2.0e-3, quadratic=True)
+
+    class Built:
+        specimen = bar
+        points = bar.rest_positions[: bar.corner_count]
+        tets = bar.corner_tets
+        boundary_vertices = np.unique(tetmesh.boundary_triangles(bar.corner_tets))
+
+    design = np.random.default_rng(4).normal(size=backend.size)
+    design *= 0.2 / backend.gradient_size(design)
+    realization = backends.MapRealization(backend, design, Built)
+    # The moving face pushed toward the base and tilted: the bar is compressed along its axis.
+    control = 8.0 * np.array([[0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.4, -0.3, -0.6, 0.01, -0.012, 0.015]])
+    spline = PoseSpline(jnp.asarray(control), duration=10 * 2.0e-3)
+    base = realization.specimen
+    smooth = safety_gradient.SmoothCompression(base, 0.65)
+
+    def usage(at):
+        moved = base.with_rest_positions(realization.nodes(at))
+        rest = moved.rest_positions
+        run = rollout.roll_out(moved, spline.targets(rest[moved.moving_vertices], moved.moving_center, 2.0e-3))
+        return smooth.usage(np.asarray(run.positions)[1:], rest)
+
+    assert usage(design) > 0.1  # the trajectory does compress
+    plain = realization.pull(design, information_gradient.log_det_shape_gradient(base, spline).rest_gradient)
+    found = information_gradient.log_det_shape_gradient(base, spline, state_cost=smooth.cost())
+    gradient = plain - realization.pull(design, found.rest_gradient)  # the objective is log det minus the cost
+    assert np.abs(gradient).max() > 0.0
+    step = 1.0e-3
+    for seed in (0, 1, 2):
+        direction = np.random.default_rng(seed).normal(size=backend.size)
+        direction /= np.abs(realization.motion_jacobian(design) @ direction).max()  # 1 mm of boundary motion
+        numeric = (usage(design + step * direction) - usage(design - step * direction)) / (2.0 * step)
+        assert abs(gradient @ direction - numeric) < 2.0e-4 * abs(numeric), (seed, gradient @ direction, numeric)
 
 
 def test_a_charge_is_zero_below_its_level_and_its_gradient_is_the_measures_weighted_by_the_excess():
