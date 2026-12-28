@@ -629,3 +629,32 @@ all saved meshes is the next thing to compute.
 Not yet done: the charge wired into the optimizer and the trajectory search, the usage in
 the co-design's constraint vector, the adjoint check through the FFD map on a rollout, the
 suite on this code.
+
+### Every saved rollout against the compression limit of 0.65 (2026-12-28)
+
+The trajectory minimum of the 5 mm averaged compression, from the saved positions (at 1.8 mm
+every fourth step is kept, so those minima can only be too high):
+
+| Design | Size | Meshes | Compression | Below 0.65 | log det | Meshes with an inverted node |
+|---|---|---|---|---|---|---|
+| bar, its best trajectory | 5 mm | 3 | 0.710 to 0.718 | 0 | 30.710 to 30.747 | 0 |
+| bar, its best trajectory | 2.5 mm | 10 | 0.687 to 0.694 | 0 | 30.595 to 30.611 | 0 |
+| bar, its best trajectory | 1.8 mm | 13 | 0.681 to 0.684 | 0 | 30.593 to 30.641 | 1 |
+| bar, continued, rigid bond | 2.5 mm | 10 | 0.676 to 0.687 | 0 | 30.703 to 30.730 | 0 |
+| ffd, joint (primary) | 2.5 mm | 10 | 0.649 to 0.661 | 1 | 31.451 to 31.471 | 0 |
+| ffd, joint (primary) | 1.8 mm | 20 | 0.623 to 0.651 | 19 | 31.458 to 31.582 | 14 |
+| ffd, joint_fine, rigid bond | 2.5 mm | 10 | 0.623 to 0.639 | 10 | 31.501 to 32.525 | 1 |
+| ffd, joint, rigid bond | 2.5 mm | 10 | 0.443 to 0.636 | 10 | 31.644 to 32.405 | 2 |
+| ffd, joint, rigid bond | 1.8 mm | 20 | 0.293 to 0.619 | 20 | 31.565 to 33.249 | 20 |
+
+- The bar is inside the limit on all 36 meshes, with a margin of 0.03 to 0.07.
+- **The primary candidate is outside the limit on 1 of 10 meshes at 2.5 mm and on 19 of 20 at
+  1.8 mm.** Under the limit decided on 2026-12-27 it is not an admissible design. It keeps its
+  place in the record under the limits it was made for; under the new limits there is, at
+  this point, no admissible design that beats the bar.
+- The measure drifts toward more compression as the mesh is refined: the bar reads 0.714,
+  0.691, 0.683 at 5, 2.5, 1.8 mm; the primary candidate 0.655 and 0.640 at 2.5 and 1.8 mm.
+  The drift from 2.5 to 1.8 mm is 0.008 on the bar and 0.015 on the primary candidate; it has
+  not stopped, so a design must be judged at 1.8 mm, as the stretch already is.
+- The limit separates what the earlier limits could not: every mesh whose log det was
+  inflated by a collapse is below 0.65.
