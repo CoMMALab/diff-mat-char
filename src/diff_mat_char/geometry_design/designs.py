@@ -205,7 +205,8 @@ def continued_design(options: geometry.Options = STEERED, *, trajectory_evaluati
 
 
 def fine_repair(name: str, options: geometry.Options = OPTIONS, *, edge_length: float = 1.8, shrink: float = 0.98,
-                attempts: int = 12, log=print, tag: str = "t4", start_scale: float = 1.0, source: str | None = None):
+                attempts: int = 12, log=print, tag: str = "t4", start_scale: float = 1.0, source: str | None = None,
+                mode: str = "joint"):
     """Backend ``name``'s joint design with its trajectory repaired on fresh meshes of the
     finer reporting size.
 
@@ -215,12 +216,12 @@ def fine_repair(name: str, options: geometry.Options = OPTIONS, *, edge_length: 
     the same repair, on the meshes that count; the shape is not touched.
     """
     # ``source``: the tag of the joint design to repair, when it was made under other rules than ``tag``'s.
-    shape = codesign.load_shape(design_path(name, "joint", source or tag), sdf.SDFConfig())
+    shape = codesign.load_shape(design_path(name, mode, source or tag), sdf.SDFConfig())
     fine = dataclasses.replace(options, validation_edge_length=edge_length)
     started = time.perf_counter()
     control, found, shrinks = repair(shape.backend, shape.design, start_scale * shape.control, fine, shrink=shrink,
                                      attempts=attempts, log=log)
-    record = {"mode": "joint_fine", "variables": shape.backend.size, "repaired_at": edge_length, "shrink": shrink,
+    record = {"mode": f"{mode}_fine", "variables": shape.backend.size, "repaired_at": edge_length, "shrink": shrink,
               "shrinks": shrinks, "start_scale": start_scale, "scale": start_scale * shrink ** shrinks,
               "source": source or tag,
               "validation": found.record(),
@@ -313,7 +314,7 @@ def saved_designs() -> dict[str, codesign.ShapeDesign]:
         for mode in STEERED_MODES:
             if design_path(name, mode, "t5").exists():
                 out[f"{name}, {mode}, steered"] = codesign.load_shape(design_path(name, mode, "t5"), config)
-        for mode in (*STEERED_MODES, "joint_fine"):
+        for mode in (*STEERED_MODES, "joint_fine", "joint_continued_fine"):
             if design_path(name, mode, WIDE).exists():
                 out[f"{name}, {mode}, wide range"] = codesign.load_shape(design_path(name, mode, WIDE), config)
             if design_path(name, mode, RIGID).exists():
@@ -491,7 +492,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--bar-trajectory", action="store_true", help="find the bar's best trajectory and save it")
     parser.add_argument("--backend", choices=sorted(BACKENDS))
-    parser.add_argument("--mode", choices=("shape", "joint", "joint_fine", "joint_continued"), default="shape",
+    parser.add_argument("--mode", choices=("shape", "joint", "joint_fine", "joint_continued", "joint_continued_fine"),
+                        default="shape",
                         help="joint_fine: the saved joint design, its trajectory repaired on 1.8 mm meshes; "
                              "joint_continued (with --steered): the primary candidate continued")
     parser.add_argument("--steered", action="store_true",
@@ -558,9 +560,9 @@ def main() -> None:
 
         if args.mode == "shape":
             shape, record = shape_design(args.backend, options, evaluations=args.evaluations, tag=tag)
-        elif args.mode == "joint_fine":
+        elif args.mode in ("joint_fine", "joint_continued_fine"):
             shape, record = fine_repair(args.backend, options, tag=tag, start_scale=args.start_scale,
-                                        source=args.from_tag)
+                                        source=args.from_tag, mode=args.mode[: -len("_fine")])
         elif args.mode == "joint_continued":
             if not (args.steered or tag == COMPRESSION) or f"{args.backend}, joint" != PRIMARY:
                 parser.error("joint_continued continues the primary candidate: --backend ffd --steered (or --tag t8)")

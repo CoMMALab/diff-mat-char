@@ -759,3 +759,23 @@ at compression 0.648), 31.475, **31.501 (sd 0.006) retained**, inside every limi
 validation refused one step for the compression limit and the phase recovered on the next.
 The trajectory phase started from 31.485 with the compression as the binding target
 (usage 1.008 of the target).
+
+### Run 2: continued from the primary candidate under the compression limit (2026-12-28)
+
+`designs --backend ffd --mode joint_continued --tag t8 --start-scale 0.96`, 110 minutes, saved
+as `assets/designs/t8_ffd_joint_continued.*` ("ffd, joint_continued, compression limit").
+
+| Stage | log det, three fresh 2.5 mm meshes | note |
+|---|---|---|
+| start (primary candidate's shape, trajectory at 0.96) | 31.204 | |
+| after the geometry phase | 31.501 (sd 0.006) | compression on the 5 mm mesh 0.696 to 0.691 |
+| after the trajectory phase (150 trajectories) | **31.645 (sd 0.009)**: 31.636, 31.653, 31.646 | inside every limit at scale 1.000; compression is the binding target (usage 0.999) |
+
+The geometry phase gained 0.30 and the trajectory phase 0.14 at 2.5 mm, all inside the
+compression limit as read there. For comparison at 2.5 mm: the primary candidate (which does
+not obey the limit) 31.451 to 31.471; the rigid-bond bar 30.703 to 30.730.
+
+Not yet established: 1.8 mm, where the compression reads about 0.015 lower. The repair at
+1.8 mm is running (`--mode joint_continued_fine --tag t8`, `runs/t6logs/t8_continued_fine.log`;
+`fine_repair` now takes the mode of the design it repairs, so the result is
+`t8_ffd_joint_continued_fine.*`).
