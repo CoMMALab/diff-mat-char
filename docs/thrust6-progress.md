@@ -832,3 +832,24 @@ Still to come from linbox03: the remaining 3.5 mm cells and three designs at 2.5
 Note (05:27): the user asked for the job on this machine (linbox01, the 1.8 mm repair of the
 continued design) to be paused; it is suspended (SIGSTOP), not killed. Nothing that needs
 this machine's GPU is started until the user says so.
+
+### Step 3, spatial convergence: the 3.5 mm cells completed (2026-12-28, 07:54)
+
+Stage c on linbox03 is complete (140 meshes: seven designs at 5 and 3.5 mm, ten each). The
+cells that were missing from the table above:
+
+| Design | Size | log det (sd) | range | compression (lowest mesh) | stretch | averaged stretch |
+|---|---|---|---|---|---|---|
+| ffd, joint, rigid bond | 3.5 | 31.672 (0.032) | 31.617 to 31.715 | 0.639 (0.630) | 1.492 | 1.462 |
+| ffd, joint_fine, rigid bond | 3.5 | 31.526 (0.015) | 31.504 to 31.554 | 0.644 (0.639) | 1.489 | 1.450 |
+| ffd, joint_continued, wide range | 3.5 | 31.862 (0.014) | 31.845 to 31.883 | 0.652 (0.646) | 1.421 | 1.400 |
+
+- The rigid-bond designs are still well behaved at 3.5 mm (sd 0.015 to 0.032, no inflated
+  log det) although their compression is already below the limit there (0.639, 0.644): the
+  collapse needs the 2.5 mm mesh to appear. The compression limit flags them one mesh size
+  before their response breaks up, which is the margin a design check needs.
+- By this measure the Thrust 5 designs sit as follows at 3.5 mm: steered 0.660, wide range
+  0.656, wide-range continuation 0.652; with the drift of about 0.02 to 1.8 mm, all three
+  would be outside the limit at 1.8 mm, as the primary candidate is.
+
+Stage d (three designs at 2.5 mm, ten meshes each) has started on linbox03.
