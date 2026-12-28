@@ -114,7 +114,7 @@ def run(meshes: int = 2, edge_length: float = 2.5, *, shape_only: bool = False, 
             continue
         shape, rows = saved[name], []
         # A design is judged under the rules it was made under.
-        options = designs.RIGID_OPTIONS if name.endswith(designs.RIGID_SUFFIX) else designs.OPTIONS
+        options = designs.options_of(name)
         for index in range(meshes):
             started = time.perf_counter()
             result = geometry.assess_design(shape.backend, shape.design, shape.control, options, edge_length=edge_length)

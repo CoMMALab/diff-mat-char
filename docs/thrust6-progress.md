@@ -682,3 +682,25 @@ every fourth step is kept, so those minima can only be too high):
   difference of 1.05e-10, which is the round-off of the difference itself (values of order
   1, step 1e-6); it now also allows 3e-10 absolute, with that reasoning written in the
   test. After the two changes: 12 passed (the affected tests), with the 38 unchanged.
+
+## Step 6 (started): designs under the compression limit (2026-12-28)
+
+`designs.COMPRESSION = "t8"`: files `t8_...`, names ending ", compression limit", optimized
+and judged under `designs.COMPRESSION_OPTIONS` (the rigid-bond rules with
+`constraints.LIMITS`: stretch 2.5, rigid bond, compression 0.65; safety gradient on, so the
+compression steers the shape phase and counts in the trajectory phase).
+`designs.options_of(name)` gives the rules a saved design is judged under; the demo and
+`extend` use it. The baseline under these rules is the rigid-bond bar ("bar, its best
+trajectory, continued, rigid bond": 30.703 to 30.730 at 2.5 mm, compression 0.676 to 0.687).
+
+Runs, in order:
+
+1. `--backend ffd --mode joint_fine --tag t8 --from-tag t4`: the primary candidate's shape
+   with its trajectory scaled down in steps of 2% until three fresh 1.8 mm meshes are inside
+   every limit, compression included. The cheapest admissible design: it measures what the
+   primary candidate is worth once it obeys the limit. Running on this machine
+   (`runs/t6logs/t8_fine.log`).
+2. `--backend ffd --mode joint_continued --tag t8 --start-scale s`: geometry and trajectory
+   phases from the primary candidate, steered by the compression. `s` from run 1.
+3. The same from the bar (`--mode joint --tag t8`), to see whether the optimizer reaches the
+   same place without the primary candidate as a start.

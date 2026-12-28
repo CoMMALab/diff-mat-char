@@ -64,6 +64,22 @@ RIGID = "t7"
 RIGID_OPTIONS = dataclasses.replace(STEERED, limits=constraints.RIGID,
                                     stretch_target=geometry.Options().stretch_target)
 RIGID_SUFFIX = ", rigid bond"
+#: Tag of the designs made under the compression limit of Thrust 6 (the user's decision,
+#: 2026-12-27: 0.65 on the averaged smallest principal stretch) on top of the rigid-bond rules,
+#: and how they are optimized and assessed. The bar under these rules is the rigid-bond bar: its
+#: best trajectory is inside the compression limit on every mesh on record.
+COMPRESSION = "t8"
+COMPRESSION_OPTIONS = dataclasses.replace(RIGID_OPTIONS, limits=constraints.LIMITS)
+COMPRESSION_SUFFIX = ", compression limit"
+
+
+def options_of(name: str, default: geometry.Options | None = None) -> geometry.Options:
+    """The rules a saved design was made under, from its name."""
+    if name.endswith(COMPRESSION_SUFFIX):
+        return COMPRESSION_OPTIONS
+    if name.endswith(RIGID_SUFFIX):
+        return RIGID_OPTIONS
+    return OPTIONS if default is None else default
 #: Modes of the steered designs: the shape under the bar's best trajectory from the bar, the
 #: joint design from the bar, and the joint design continued from the primary candidate.
 STEERED_MODES = ("shape", "joint", "joint_continued")
@@ -170,23 +186,26 @@ def joint_design(name: str, options: geometry.Options = OPTIONS, *, rounds: int 
 
 
 def continued_design(options: geometry.Options = STEERED, *, trajectory_evaluations: int = 100,
-                     geometry_evaluations: int = 30, log=print, checkpoint=None):
+                     geometry_evaluations: int = 30, log=print, checkpoint=None, start_scale: float = 1.0):
     """The primary candidate continued: a geometry phase from its shape under its own trajectory,
     then a trajectory phase, repaired on validation meshes. ``(ShapeDesign, record)``."""
     backend_name, mode = (part.strip() for part in PRIMARY.split(","))
     start = codesign.load_shape(design_path(backend_name, mode), sdf.SDFConfig())
+    if start_scale != 1.0:  # e.g. to start inside a limit the primary candidate was not made under
+        start = codesign.ShapeDesign(start.backend, start.design, start_scale * start.control)
     started = time.perf_counter()
     shape, phases = codesign.codesign_shape(start, options, rounds=1, trajectory_evaluations=trajectory_evaluations,
                                             geometry_evaluations=geometry_evaluations, geometry_first=True, log=log,
                                             checkpoint=checkpoint)
     control, found, shrinks = repair(shape.backend, shape.design, shape.control, options, log=log)
     record = {"mode": "joint_continued", "variables": shape.backend.size, "continued_from": PRIMARY, "phases": phases,
+              "start_scale": start_scale,
               "shrinks": shrinks, "validation": found.record(), "seconds": time.perf_counter() - started}
     return codesign.ShapeDesign(shape.backend, shape.design, control), record
 
 
 def fine_repair(name: str, options: geometry.Options = OPTIONS, *, edge_length: float = 1.8, shrink: float = 0.98,
-                attempts: int = 12, log=print, tag: str = "t4", start_scale: float = 1.0):
+                attempts: int = 12, log=print, tag: str = "t4", start_scale: float = 1.0, source: str | None = None):
     """Backend ``name``'s joint design with its trajectory repaired on fresh meshes of the
     finer reporting size.
 
@@ -195,13 +214,15 @@ def fine_repair(name: str, options: geometry.Options = OPTIONS, *, edge_length: 
     mesh does not see (measured for the neural and spline-section joint designs). This is
     the same repair, on the meshes that count; the shape is not touched.
     """
-    shape = codesign.load_shape(design_path(name, "joint", tag), sdf.SDFConfig())
+    # ``source``: the tag of the joint design to repair, when it was made under other rules than ``tag``'s.
+    shape = codesign.load_shape(design_path(name, "joint", source or tag), sdf.SDFConfig())
     fine = dataclasses.replace(options, validation_edge_length=edge_length)
     started = time.perf_counter()
     control, found, shrinks = repair(shape.backend, shape.design, start_scale * shape.control, fine, shrink=shrink,
                                      attempts=attempts, log=log)
     record = {"mode": "joint_fine", "variables": shape.backend.size, "repaired_at": edge_length, "shrink": shrink,
               "shrinks": shrinks, "start_scale": start_scale, "scale": start_scale * shrink ** shrinks,
+              "source": source or tag,
               "validation": found.record(),
               "seconds": time.perf_counter() - started}
     return codesign.ShapeDesign(shape.backend, shape.design, control), record
@@ -297,6 +318,8 @@ def saved_designs() -> dict[str, codesign.ShapeDesign]:
                 out[f"{name}, {mode}, wide range"] = codesign.load_shape(design_path(name, mode, WIDE), config)
             if design_path(name, mode, RIGID).exists():
                 out[f"{name}, {mode}{RIGID_SUFFIX}"] = codesign.load_shape(design_path(name, mode, RIGID), config)
+            if design_path(name, mode, COMPRESSION).exists():
+                out[f"{name}, {mode}{COMPRESSION_SUFFIX}"] = codesign.load_shape(design_path(name, mode, COMPRESSION), config)
     if bar_trajectory_path(RIGID).exists():
         out[f"bar, its best trajectory{RIGID_SUFFIX}"] = codesign.ShapeDesign(bar, bar.bar(), load_bar_trajectory(RIGID))
     if bar_trajectory_path(continued=True).exists():
@@ -353,7 +376,7 @@ def extend(names=(PRIMARY, REFERENCE), size: float = 1.8, meshes: int = 6, optio
     for name in names:
         while len(done.get(name, {}).get("meshes", [])) < meshes:
             earlier = done.get(name, {})
-            judged = RIGID_OPTIONS if name.endswith(RIGID_SUFFIX) else options
+            judged = options_of(name, options)
             new = codesign.compare_shapes({name: shapes[name]}, judged, edge_length=size, repeats=1, log=log)[name]
             done[name] = {**earlier, **summarize(earlier.get("meshes", []) + new["meshes"])}
             done[name].setdefault("variables", int(shapes[name].backend.size) if "bar" not in name else 0)
@@ -477,6 +500,7 @@ def main() -> None:
                                       f"{WIDE} is the widened free-form-deformation range")
     parser.add_argument("--start-scale", type=float, default=1.0,
                         help="joint_fine: scale the saved trajectory by this before the first check")
+    parser.add_argument("--from-tag", help="joint_fine: the tag of the joint design to repair (default: --tag)")
     parser.add_argument("--names", nargs="*", help="designs for --extend, as the comparison names them")
     parser.add_argument("--evaluations", type=int, default=40, help="shape evaluations (shape mode)")
     parser.add_argument("--rounds", type=int, default=1)
@@ -525,6 +549,8 @@ def main() -> None:
         tag = args.tag or tag
         if tag == RIGID:
             options = RIGID_OPTIONS
+        if tag == COMPRESSION:
+            options = COMPRESSION_OPTIONS
         path = design_path(args.backend, args.mode, tag)
 
         def checkpoint(current, phases):
@@ -533,12 +559,14 @@ def main() -> None:
         if args.mode == "shape":
             shape, record = shape_design(args.backend, options, evaluations=args.evaluations, tag=tag)
         elif args.mode == "joint_fine":
-            shape, record = fine_repair(args.backend, options, tag=tag, start_scale=args.start_scale)
+            shape, record = fine_repair(args.backend, options, tag=tag, start_scale=args.start_scale,
+                                        source=args.from_tag)
         elif args.mode == "joint_continued":
-            if not args.steered or f"{args.backend}, joint" != PRIMARY:
-                parser.error("joint_continued continues the primary candidate: --backend ffd --steered")
+            if not (args.steered or tag == COMPRESSION) or f"{args.backend}, joint" != PRIMARY:
+                parser.error("joint_continued continues the primary candidate: --backend ffd --steered (or --tag t8)")
             shape, record = continued_design(options, trajectory_evaluations=args.trajectory_evaluations,
-                                             geometry_evaluations=args.geometry_evaluations, checkpoint=checkpoint)
+                                             geometry_evaluations=args.geometry_evaluations, checkpoint=checkpoint,
+                                             start_scale=args.start_scale)
         else:
             shape, record = joint_design(args.backend, options, rounds=args.rounds,
                                          trajectory_evaluations=args.trajectory_evaluations,
