@@ -82,6 +82,77 @@ def test_entries_far_below_the_maximum_are_left_out_and_cost_nothing():
     np.testing.assert_allclose(sharp.usage(positions, found=found), found.smooth(640.0, "lse"), atol=1e-12)
 
 
+# ---- compression (Thrust 6, step 4) ------------------------------------------------------------
+
+def _squeezed(rest, count=3):
+    """A made-up trajectory that compresses one side: the bar shortened and bent more at every step."""
+    out = []
+    for k in range(1, count + 1):
+        a = 0.3 * k / count
+        x, y, z = rest.T
+        out.append(np.stack([x * (1.0 + 0.3 * a) + 0.004 * a * z * z, y * (1.0 + 0.1 * a) + 0.002 * a * x * z,
+                             z * (1.0 - 0.8 * a) - 0.02 * a * x * z], axis=1))
+    return np.array(out)
+
+
+def test_the_hard_compression_usage_is_the_safety_measure_against_the_limit(bar):
+    positions = _squeezed(np.asarray(bar.rest_positions))
+    smooth = safety_gradient.SmoothCompression(bar, 0.65)
+    found = safety.SafetyMeasures(bar).over(positions)
+    assert found.compression < 0.9  # the trajectory does compress
+    assert smooth.exact(positions) == pytest.approx((1.0 - found.compression) / 0.35, rel=1e-10)
+    assert safety.compression_usage(found, constraints.LIMITS) == pytest.approx(smooth.exact(positions), rel=1e-10)
+    assert constraints.LIMITS.min_nonlocal_compression == 0.65
+    # Everything made before Thrust 6 had no compression limit, and still has none.
+    assert constraints.BONDED.min_nonlocal_compression == constraints.RIGID.min_nonlocal_compression == 0.0
+    assert safety.compression_usage(found, constraints.BONDED) == 0.0
+
+
+def test_the_smooth_compression_brackets_the_hard_one(bar):
+    positions = _squeezed(np.asarray(bar.rest_positions))
+    smooth = safety_gradient.SmoothCompression(bar, 0.65)
+    exact = smooth.exact(positions)
+    gaps = []
+    for sharpness in (40.0, 160.0, 640.0):
+        above = smooth.usage(positions, kind="lse", sharpness=sharpness)
+        below = smooth.usage(positions, kind="mean", sharpness=sharpness)
+        assert above >= exact >= below
+        gaps.append(above - below)
+    assert gaps[0] > gaps[1] > gaps[2]
+
+
+@pytest.mark.parametrize("kind", safety_gradient.KINDS)
+def test_the_compression_gradients_match_finite_differences(bar, kind):
+    rest = np.asarray(bar.rest_positions)
+    positions = _squeezed(rest)
+    smooth = safety_gradient.SmoothCompression(bar, 0.65, sharpness=40.0, kind=kind)
+    mask, reference = smooth._mask(*smooth.read(positions)[:3])
+    value, d_positions, d_rest = smooth.value_and_gradients(positions, mask=mask, reference=reference)
+    assert value == pytest.approx(smooth.usage(positions), rel=1e-12)
+    rng = np.random.default_rng(0)
+    along_positions, along_rest = rng.standard_normal(positions.shape), rng.standard_normal(rest.shape)
+    if bar.quadratic:
+        pairs, corners = np.asarray(bar.edge_corners), bar.corner_count
+        along_rest[corners:] = 0.5 * (along_rest[pairs[:, 0]] + along_rest[pairs[:, 1]])
+    step = 1.0e-6
+    for direction, gradient, moves_rest in ((along_positions, d_positions, False), (along_rest, d_rest, True)):
+        def at(scale):
+            if moves_rest:
+                return smooth.value_and_gradients(positions, rest + scale * direction, mask=mask, reference=reference)[0]
+            return smooth.value_and_gradients(positions + scale * direction, mask=mask, reference=reference)[0]
+
+        difference = (at(step) - at(-step)) / (2.0 * step)
+        np.testing.assert_allclose(np.vdot(gradient, direction), difference, rtol=1.0e-6)
+
+
+def test_without_a_limit_the_compression_is_switched_off(bar):
+    positions = _squeezed(np.asarray(bar.rest_positions))
+    off = safety_gradient.SmoothCompression(bar, constraints.BONDED.min_nonlocal_compression)
+    value, d_positions, d_rest = off.value_and_gradients(positions)
+    assert value == 0.0 and not d_positions.any() and not d_rest.any()
+    assert off.usage(positions) == 0.0 and off.exact(positions) == 0.0
+
+
 # ---- through the geometry adjoint (Thrust 5, step 3) -------------------------------------------
 
 @pytest.mark.cuda

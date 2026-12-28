@@ -99,7 +99,7 @@ def controls(result: geometry.Assessment, options: geometry.Options) -> dict[str
         "rig": bool(np.all(result.usage <= 1.0)),
         "stretch": result.stretch <= limits.max_stretch,
         "safety": (safe.stretch <= limits.max_nonlocal_stretch and safe.peel <= limits.max_peel
-                   and safe.shear <= limits.max_shear),
+                   and safe.shear <= limits.max_shear and safe.compression >= limits.min_nonlocal_compression),
     }
 
 

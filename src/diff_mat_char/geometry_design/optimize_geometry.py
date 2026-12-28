@@ -184,6 +184,8 @@ def _violations(geometry, usage, stretch, options: Options, safe: safety.Safety 
             out.append(f"peel traction {safe.peel:.3f} MPa on a bonded face, over {limits.max_peel:g}")
         if safe.shear > limits.max_shear:
             out.append(f"shear traction {safe.shear:.3f} MPa on a bonded face, over {limits.max_shear:g}")
+        if safe.compression < limits.min_nonlocal_compression:
+            out.append(f"nonlocal compression {safe.compression:.3f}, under {limits.min_nonlocal_compression:g}")
     return out
 
 

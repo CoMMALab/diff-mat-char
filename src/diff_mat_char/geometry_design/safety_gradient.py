@@ -307,6 +307,138 @@ class SmoothSafety:
         return np.where(empty, 0.0, references + np.log(sums / normalizers) / beta), d_positions, d_rest
 
 
+# ---- compression (Thrust 6) ------------------------------------------------------------------
+
+@jax.jit
+def _singular_values(tets, rows, columns, rest, positions):
+    """The three principal stretches of every element's averaged gradient ``(T, 3)``, largest first, and the volumes."""
+    averaged, volumes = _averaged(tets, rows, columns, rest, positions)
+    return jnp.linalg.svd(averaged, compute_uv=False), volumes
+
+
+def _compression_sum(rest, positions, tets, rows, columns, mask, beta, reference, limit, weighted):
+    averaged, volumes = _averaged(tets, rows, columns, rest, positions)
+    safe = jnp.where(mask[:, None, None], averaged, jnp.diag(jnp.array([1.0, 2.0, 3.0])))
+    smallest = jnp.sqrt(jnp.linalg.eigvalsh(jnp.swapaxes(safe, 1, 2) @ safe)[:, 0])
+    usage = (1.0 - smallest) / (1.0 - limit)
+    weight = weighted * volumes + (1.0 - weighted)
+    return jnp.sum(jnp.where(mask, weight * jnp.exp(beta * (usage - reference)), 0.0))
+
+
+_compression_gradient = jax.jit(jax.value_and_grad(_compression_sum, argnums=(0, 1)))
+
+
+class SmoothCompression:
+    """The nonlocal compression of one mesh as a smooth usage, with gradients.
+
+    The quantity is the smallest principal stretch of the deformation gradient averaged over
+    ``radius`` (``safety.SafetyMeasures.compression``); its usage is ``(1 - stretch) / (1 -
+    limit)``: 0 at rest, 1 at the limit. The smooth maximum, the frozen neighbourhoods and the
+    window are those of ``SmoothSafety``. Kept apart from the three measures of ``SmoothSafety``
+    so that everything made before Thrust 6 is computed exactly as it was. A limit of 0 (no
+    limit) switches it off: usage 0, gradient 0.
+    """
+
+    def __init__(self, specimen, limit: float = constraints.LIMITS.min_nonlocal_compression, *,
+                 sharpness: float = SHARPNESS, kind: str = KIND, radius: float = safety.RADIUS, window: float = WINDOW):
+        if kind not in KINDS:
+            raise ValueError(f"kind must be one of {KINDS}")
+        measures = safety.SafetyMeasures(specimen, radius)
+        self.limit, self.sharpness, self.kind, self.window = float(limit), float(sharpness), kind, float(window)
+        self.off = not self.limit > 0.0
+        self.rest = measures.rest
+        self.tets = jnp.asarray(measures.tets)
+        pairs = measures.volume_average.tocoo()
+        self.rows, self.columns = jnp.asarray(pairs.row), jnp.asarray(pairs.col)
+
+    def _rest(self, rest):
+        return jnp.asarray(self.rest if rest is None else rest)
+
+    def read(self, positions: np.ndarray, rest: np.ndarray | None = None):
+        """``(usage (K, T), separation (K, T), smallest stretch (K, T), volumes (T,))`` of every element at every step."""
+        rest = self._rest(rest)
+        smallest, separation, volumes = [], [], None
+        for frame in np.asarray(positions):
+            values, volumes = _singular_values(self.tets, self.rows, self.columns, rest, jnp.asarray(frame))
+            values = np.asarray(values)
+            smallest.append(values[:, 2])
+            separation.append(values[:, 1] - values[:, 2])
+        smallest = np.array(smallest)
+        scale = 1.0 if self.off else 1.0 - self.limit
+        return (1.0 - smallest) / scale, np.array(separation), smallest, np.asarray(volumes)
+
+    def _mask(self, usage, separation, smallest):
+        reference = float(usage.max())
+        mask = (usage > reference - self.window / self.sharpness) & (separation > SEPARATION) & (smallest > SEPARATION)
+        if self.off:
+            return np.zeros_like(mask), 0.0
+        return mask, reference
+
+    def exact(self, positions: np.ndarray, rest: np.ndarray | None = None) -> float:
+        """The hard usage: ``(1 - SafetyMeasures.compression) / (1 - limit)`` at its worst step."""
+        return 0.0 if self.off else float(self.read(positions, rest)[0].max())
+
+    def usage(self, positions: np.ndarray, rest: np.ndarray | None = None, kind: str | None = None,
+              sharpness: float | None = None) -> float:
+        """The smooth usage (with another ``kind`` or ``sharpness`` to compare smooth maxima)."""
+        usage, separation, smallest, volumes = self.read(positions, rest)
+        if self.off:
+            return 0.0
+        kind, sharpness = kind or self.kind, sharpness or self.sharpness
+        mask, reference = self._mask(usage, separation, smallest)
+        terms = np.where(mask, np.exp(sharpness * (usage - reference)), 0.0)
+        total = float((volumes * terms).sum() / (volumes.sum() * usage.shape[0])) if kind == "mean" else float(terms.sum())
+        return reference + np.log(total) / sharpness
+
+    def value_and_gradients(self, positions: np.ndarray, rest: np.ndarray | None = None, mask=None, reference=None):
+        """``(usage, d usage / d positions (K, V, 3), d usage / d rest (V, 3))``."""
+        positions = np.asarray(positions)
+        rest = self._rest(rest)
+        d_positions, d_rest = np.zeros(positions.shape), np.zeros(tuple(rest.shape))
+        if self.off:
+            return 0.0, d_positions, d_rest
+        if mask is None:
+            mask, reference = self._mask(*self.read(positions, rest)[:3])
+        weighted = 1.0 if self.kind == "mean" else 0.0
+        beta, total = self.sharpness, 0.0
+        for k in range(positions.shape[0]):
+            if not mask[k].any():
+                continue
+            value, (g_rest, g_positions) = _compression_gradient(
+                rest, jnp.asarray(positions[k]), self.tets, self.rows, self.columns, jnp.asarray(mask[k]), beta,
+                reference, self.limit, weighted)
+            total += float(value)
+            d_positions[k] = np.asarray(g_positions)
+            d_rest += np.asarray(g_rest)
+        if total == 0.0:
+            return 0.0, d_positions, d_rest
+        d_positions /= beta * total
+        d_rest /= beta * total
+        normalizer = 1.0
+        if self.kind == "mean":
+            volume, volume_gradient = _total_volume(self.tets, rest)
+            normalizer = positions.shape[0] * float(volume)
+            d_rest -= np.asarray(volume_gradient) / (beta * float(volume))
+        return reference + np.log(total / normalizer) / beta, d_positions, d_rest
+
+    def cost(self, weight: float = 1.0):
+        """``state_cost`` that is ``weight`` times the smooth usage (for checking the adjoint)."""
+        def cost(positions, rest):
+            value, d_positions, d_rest = self.value_and_gradients(positions, rest)
+            return weight * value, weight * d_positions, weight * d_rest
+        return cost
+
+    def charge(self, weight: float, level: float, record: dict | None = None):
+        """``state_cost`` charging the smooth usage beyond ``level``: ``weight * max(usage - level, 0)^2``."""
+        def cost(positions, rest):
+            value, d_positions, d_rest = self.value_and_gradients(positions, rest)
+            over = max(value - level, 0.0)
+            if record is not None:
+                record.update(compression_usage=value, compression_charge=weight * over ** 2)
+            return weight * over ** 2, 2.0 * weight * over * d_positions, 2.0 * weight * over * d_rest
+        return cost
+
+
 # ---- costs of the deformed states, for ``information_gradient.log_det_shape_gradient`` ---------
 
 def measure_cost(smooth: SmoothSafety, measure: int, weight: float = 1.0):

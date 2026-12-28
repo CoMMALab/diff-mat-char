@@ -58,13 +58,23 @@ class Limits:
     max_nonlocal_stretch: float = 2.5
     max_peel: float = float("inf")  # MPa, normal traction pulling the specimen off a fixture
     max_shear: float = float("inf")  # MPa, tangential traction on a bonded face
+    #: Smallest principal stretch of the averaged deformation gradient (``safety``'s 5 mm
+    #: average), everywhere: 1 at rest, 0 when flat; 0 means no limit. 0.65 is the user's
+    #: decision (2026-12-27): the plane-strain creasing stretch of a free rubber surface. Below
+    #: it the model's response depends on the mesh (``docs/thrust6-progress.md``) and the real
+    #: surface folds into self-contact, which the model does not have.
+    min_nonlocal_compression: float = 0.65
     #: Largest mean of ``(|grad phi| - 1)^2`` near the surface: how far from a distance field.
     eikonal: float = 0.1
 
 
 LIMITS = Limits()
-#: The limits with a bond strength and a stretch of 1.5, as every design up to ``t6`` was made and judged.
-BONDED = dataclasses.replace(LIMITS, max_stretch=1.5, max_nonlocal_stretch=1.5, max_peel=0.65, max_shear=0.65)
+#: The limits as they were before Thrust 6: no compression limit. The ``t7`` (rigid bond) designs
+#: were made and judged under these.
+RIGID = dataclasses.replace(LIMITS, min_nonlocal_compression=0.0)
+#: The limits with a bond strength and a stretch of 1.5, as every design up to ``t6`` was made and
+#: judged (no compression limit either).
+BONDED = dataclasses.replace(RIGID, max_stretch=1.5, max_nonlocal_stretch=1.5, max_peel=0.65, max_shear=0.65)
 
 
 def field_of(config: sdf.SDFConfig, params) -> Field:

@@ -565,3 +565,67 @@ readout with each limit's peak use, mesh lines, the undeformed outline, orbit / 
   Nothing these tests exercise was changed in Thrust 6; whether the first is a regression or
   a mesh-dependent margin is being checked by running it three times here and three times on
   `cb4258d` (`runs/t6logs/retest_ffd.log`). Not resolved yet.
+
+The FFD information-gradient test, rerun (2026-12-27): 3 of 3 passed on the current code and
+3 of 3 on `cb4258d`. With the two failures before, 2 of 5 on the current code: a margin that
+depends on the fresh mesh the test makes, not a regression (nothing it exercises differs
+between the two commits). The test's tolerance is left alone; a fixed mesh for it is a
+candidate fix, not done.
+
+## Step 4: the compression limit and its differentiable form (2026-12-27)
+
+**Decision (user, 2026-12-27): the compression limit is 0.65** on the 5 mm averaged smallest
+principal stretch, everywhere, mounting zones included.
+
+What changed in code, and what is pinned:
+
+- `constraints.Limits.min_nonlocal_compression = 0.65` (0 means no limit). `constraints.RIGID`
+  is the limit set as it was before (no compression limit); `constraints.BONDED` derives from
+  it. `designs.OPTIONS` / `STEERED` (BONDED) and `designs.RIGID_OPTIONS` (now RIGID) therefore
+  judge every earlier design exactly as before; the demo's rows and claims are unchanged.
+  Only `Options()` with the default limits (new Thrust 6 work) carries the new limit.
+- `safety.Safety` has a `compression` field (the trajectory's minimum), written to records;
+  `safety.compression_usage(found, limits)` is `(1 - compression) / (1 - limit)`: 0 at rest,
+  1 at the limit, 0 when there is none. `optimize_geometry._violations` and the demo's
+  "safety" control report it.
+- `safety_gradient.SmoothCompression`: the same quantity as a smooth maximum over elements
+  and steps with gradients with respect to the deformed positions and the rest positions,
+  kept apart from the three measures of `SmoothSafety` so that those are computed as before.
+  Same frozen neighbourhoods, window and sharpness; elements whose two smallest principal
+  stretches coincide, or whose smallest is zero, are left out of the sum. `cost` and `charge`
+  give `state_cost`s for the geometry adjoint.
+
+Checks:
+
+- Gradients against central differences of the same smooth function, along random directions
+  in positions and in rest positions, linear and quadratic bar, both smooth maxima: within
+  1e-6 relative (the tolerance of the existing three measures). 31 passed in the two test
+  files (cuda-marked adjoint tests not included in this run), 58 passed in the files around
+  limits, the demo's judgement and the new tools.
+- Gap of each smooth maximum to the exact usage, on saved rollouts (the brief's comparison of
+  the unnormalized and the weighted log-sum-exp):
+
+| Rollout | exact usage (compression) | lse, sharpness 80 / 160 / 320 | volume-weighted mean, 80 / 160 / 320 |
+|---|---|---|---|
+| bar, 2.5 mm | 0.883 (0.691) | +0.052 / +0.020 / +0.007 | -0.127 / -0.070 / -0.037 |
+| primary, 2.5 mm, mesh 0 | 0.984 (0.656) | +0.049 / +0.020 / +0.008 | -0.132 / -0.071 / -0.037 |
+| primary, 2.5 mm, mesh 1 | 0.992 (0.653) | +0.039 / +0.015 / +0.006 | -0.138 / -0.074 / -0.038 |
+| primary, 1.8 mm (every 4th step kept) | 1.029 (0.640) | +0.022 / +0.005 / +0.001 | -0.158 / -0.086 / -0.044 |
+| bar, 1.8 mm (every 4th step kept) | 0.908 (0.682) | +0.035 / +0.010 / +0.002 | -0.140 / -0.078 / -0.042 |
+
+  The unnormalized log-sum-exp at 160 sits 0.015 to 0.020 of the limit above the exact value
+  at 2.5 mm (the same band as the three measures in Thrust 5); the weighted mean sits 0.07 to
+  0.09 below, four times further, and its gap drifts with the mesh by about as much as the
+  log-sum-exp's. The steering maximum stays the log-sum-exp at 160. (The 1.8 mm rows have a
+  quarter of the steps, so their log-sum-exp gap is not comparable with the 2.5 mm rows.)
+- Cost of one value with gradients: 3.4 s at 2.5 mm (101 steps), 7.9 s at 1.8 mm (26 steps).
+
+**Consequence for the primary candidate.** Under the limit of 0.65 its usage is 0.98 to 0.99
+at 2.5 mm (inside) and 1.03 at 1.8 mm (compression 0.640: outside, by 0.010). By the claim
+rule (inside every limit on every mesh at both sizes) the primary candidate does not pass
+the new limit at 1.8 mm. The bar passes at both sizes (0.88 and 0.91). The full table over
+all saved meshes is the next thing to compute.
+
+Not yet done: the charge wired into the optimizer and the trajectory search, the usage in
+the co-design's constraint vector, the adjoint check through the FFD map on a rollout, the
+suite on this code.

@@ -61,7 +61,7 @@ WIDE = "t6"
 #: they are optimized and assessed. The bar's best trajectory is found again under the same
 #: limits (``t7_bar_trajectory.json``): a design is compared with the bar under equal rules.
 RIGID = "t7"
-RIGID_OPTIONS = dataclasses.replace(STEERED, limits=constraints.LIMITS,
+RIGID_OPTIONS = dataclasses.replace(STEERED, limits=constraints.RIGID,
                                     stretch_target=geometry.Options().stretch_target)
 RIGID_SUFFIX = ", rigid bond"
 #: Modes of the steered designs: the shape under the bar's best trajectory from the bar, the

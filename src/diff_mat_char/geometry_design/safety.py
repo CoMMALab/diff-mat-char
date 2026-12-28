@@ -61,10 +61,12 @@ class Safety:
     shear: float  # MPa: largest averaged tangential traction on either bonded face
     traction: float  # MPa: largest averaged traction magnitude on either bonded face
     radius: float = RADIUS
+    #: Nonlocal smallest principal stretch, everywhere (1 at rest): the compression (Thrust 6).
+    compression: float = 1.0
 
     def record(self) -> dict:
         return {"stretch": self.stretch, "peel": self.peel, "shear": self.shear, "traction": self.traction,
-                "radius": self.radius}
+                "radius": self.radius, "compression": self.compression}
 
 
 @jax.jit
@@ -78,6 +80,12 @@ def limit_usage(found: Safety, limits) -> np.ndarray:
     ``constraints.Limits``). The stretch is 1 at rest: its excess over 1 is what is measured."""
     return np.array([(found.stretch - 1.0) / (limits.max_nonlocal_stretch - 1.0),
                      found.peel / limits.max_peel, found.shear / limits.max_shear])
+
+
+def compression_usage(found: Safety, limits) -> float:
+    """The compression of ``found`` as a fraction of its limit: 0 at rest, 1 at the limit; 0 when there is none."""
+    floor = limits.min_nonlocal_compression
+    return (1.0 - found.compression) / (1.0 - floor) if floor > 0.0 else 0.0
 
 
 #: The three measures, in ``limit_usage`` order.
@@ -197,6 +205,7 @@ class SafetyMeasures:
 
         The same average as ``stretch``; a reported measure with no limit (Thrust 6: a free
         surface compressed past about 0.65 creases, and the response then depends on the mesh).
+        Limited by ``constraints.Limits.min_nonlocal_compression``.
         """
         gradients = mean_deformation_gradients(self.weights, self.tets, positions)
         averaged = (self.volume_average @ gradients.reshape(-1, 9)).reshape(-1, 3, 3)
@@ -215,11 +224,13 @@ class SafetyMeasures:
     def over(self, positions: np.ndarray) -> Safety:
         """The largest values over configurations ``(K, V, 3)``."""
         stretch = peel = shear = magnitude = 0.0
+        compression = np.inf
         for frame in np.asarray(positions):
             stretch = max(stretch, self.stretch(frame))
+            compression = min(compression, self.compression(frame))
             p, s, m = self.tractions(frame)
             peel, shear, magnitude = max(peel, p), max(shear, s), max(magnitude, m)
-        return Safety(stretch, peel, shear, magnitude, self.radius)
+        return Safety(stretch, peel, shear, magnitude, self.radius, compression)
 
 
 def trajectory_safety(specimen, spline, solver=None, radius: float = RADIUS) -> Safety:
