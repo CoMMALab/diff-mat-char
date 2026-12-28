@@ -779,3 +779,56 @@ Not yet established: 1.8 mm, where the compression reads about 0.015 lower. The 
 1.8 mm is running (`--mode joint_continued_fine --tag t8`, `runs/t6logs/t8_continued_fine.log`;
 `fine_repair` now takes the mode of the design it repairs, so the result is
 `t8_ffd_joint_continued_fine.*`).
+
+## Step 3: spatial convergence from the diagnostic meshes (2026-12-28, 05:55; stage c still running)
+
+Ten fresh meshes per cell unless noted; mean (sd) of log det, mean compression (5 mm average,
+trajectory minimum), mean pointwise corner stretch of the designable part, mean averaged
+stretch. Elements: about 2,100 at 5 mm, 8,500 at 3.5 mm, 17,600 at 2.5 mm, 73,100 at 1.8 mm.
+
+| Design | Size | log det (sd) | range | compression | stretch | averaged stretch |
+|---|---|---|---|---|---|---|
+| bar, its best trajectory | 5 | 30.710 (0.030) | 30.646 to 30.747 | 0.708 | 1.417 | 1.380 |
+| | 3.5 | 30.660 (0.013) | 30.639 to 30.682 | 0.698 | 1.412 | 1.388 |
+| | 2.5 | 30.603 (0.005) | 30.595 to 30.611 | 0.691 | 1.412 | 1.394 |
+| | 1.8 (13) | 30.621 (0.014) | 30.593 to 30.641 | 0.683 | 1.411 | 1.400 |
+| ffd, joint (primary) | 5 | 31.544 (0.034) | 31.487 to 31.594 | 0.683 | 1.450 | 1.412 |
+| | 3.5 | 31.512 (0.019) | 31.481 to 31.536 | 0.661 | 1.444 | 1.420 |
+| | 2.5 | 31.460 (0.006) | 31.451 to 31.471 | 0.656 | 1.460 | 1.429 |
+| | 1.8 (20) | 31.494 (0.029) | 31.458 to 31.582 | 0.640 | 1.462 | 1.434 |
+| ffd, joint, rigid bond | 5 | 31.663 (0.025) | 31.639 to 31.718 | 0.660 | 1.502 | 1.445 |
+| | 2.5 | 31.883 (0.280) | 31.644 to 32.405 | 0.593 | 1.667 | 1.464 |
+| | 1.8 (20) | 31.950 (0.452) | 31.565 to 33.249 | 0.326 | 2.094 | 1.473 |
+| ffd, joint_fine, rigid bond | 5 | 31.492 (0.039) | 31.433 to 31.554 | 0.666 | 1.484 | 1.435 |
+| | 2.5 | 31.665 (0.345) | 31.501 to 32.525 | 0.633 | 1.524 | 1.455 |
+| ffd, joint, steered | 5 | 31.561 (0.018) | 31.542 to 31.604 | 0.678 | 1.441 | 1.400 |
+| | 3.5 | 31.542 (0.018) | 31.508 to 31.573 | 0.660 | 1.432 | 1.412 |
+| ffd, joint, wide range | 5 | 31.795 (0.028) | 31.757 to 31.835 | 0.672 | 1.462 | 1.413 |
+| | 3.5 | 31.787 (0.015) | 31.761 to 31.809 | 0.656 | 1.463 | 1.428 |
+| ffd, joint_continued, wide range | 5 | 31.836 (0.051) | 31.745 to 31.914 | 0.668 | 1.426 | 1.388 |
+
+Readings:
+
+- **Designs above a compression of about 0.65 converge; designs below do not.** The bar's and
+  the primary candidate's mesh-to-mesh sd falls with refinement to 2.5 mm (0.030, 0.013,
+  0.005 and 0.034, 0.019, 0.006) and their means move by 0.05 to 0.11 from 5 to 2.5 mm. The
+  rigid-bond designs' sd grows by a factor of ten from 5 to 2.5 mm and again at 1.8 mm.
+- **The gain over the bar is steadier than either number.** Primary minus bar: 0.834, 0.852,
+  0.857, 0.873 at 5, 3.5, 2.5, 1.8 mm.
+- **1.8 mm is not simply "more converged" than 2.5 mm for these two designs:** both means rise
+  again (bar +0.018, primary +0.034) and both sds grow (0.014, 0.029). The primary candidate
+  at 1.8 mm is below the compression limit on 19 of 20 meshes, and the bar has an inverted
+  node at the corner of the clamped face on 1 of 13: the fine mesh resolves the corner
+  singularity of the clamp and the onset of the surface instability, which the coarser
+  meshes smooth over.
+- The compression and the averaged stretch drift monotonically with refinement and have not
+  stopped at 1.8 mm (bar: 0.708, 0.698, 0.691, 0.683 and 1.380, 1.388, 1.394, 1.400). The
+  pointwise corner stretch of the designable part is flat for the bar (1.411 to 1.417).
+- Cost per mesh (sensitivities plus rollout, linbox03 under load): about 80 to 95 s at 5 and
+  3.5 mm, 190 s at 2.5 mm, 870 to 1030 s at 1.8 mm.
+
+Still to come from linbox03: the remaining 3.5 mm cells and three designs at 2.5 mm.
+
+Note (05:27): the user asked for the job on this machine (linbox01, the 1.8 mm repair of the
+continued design) to be paused; it is suspended (SIGSTOP), not killed. Nothing that needs
+this machine's GPU is started until the user says so.
