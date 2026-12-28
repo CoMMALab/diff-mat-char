@@ -533,3 +533,35 @@ twice that at 2.5 mm (0.016).
 two outliers at 32.525 (node det -0.366) and 32.039 (node det +0.240, node stretch 1.729),
 both with corner stretch 1.51 to 1.53 and Fy 92.3 to 92.6%, inside every limit as judged
 today.
+
+## A viewer without Blender (2026-12-27, at the user's request)
+
+`src/diff_mat_char/geometry_design/view.py` writes one self-contained HTML page per rollout
+(WebGL, nothing loaded from the network, about 6 MB at 2.5 mm): the deforming surface through
+the mid-edge nodes, coloured by largest or smallest principal stretch, time slider, wrench
+readout with each limit's peak use, mesh lines, the undeformed outline, orbit / pan / zoom,
+`?t=1.4` in the address to open paused at a time. It reads a mesh file saved by `diagnose`
+(seconds) or rolls a named design out on a fresh mesh. Tests: `tests/test_geometry_design_view.py`
+(3 passed). Checked by rendering in Firefox under a virtual display.
+
+    uv run python -m diff_mat_char.geometry_design.view --mesh runs/thrust6/diagnose/ffd_joint/2.5/mesh_000.npz
+    uv run python -m diff_mat_char.geometry_design.view --design "ffd, joint" --size 5
+
+## State on 2026-12-27
+
+- linbox03: every stage that could run has finished. Stages c (5 and 3.5 mm, all designs) and
+  d (three designs at 2.5 mm) did not run: the name "ffd, joint_continued, wide range" is not
+  a saved design there, and the argument check refused the whole stage. To rerun with the
+  names that exist.
+- Primary candidate at 1.8 mm, ten meshes on this machine: log det 31.463 to 31.582.
+  Rigid-bond joint design at 1.8 mm, ten on this machine: inverted at a node on all ten.
+- Suite on `7dcda65` (this machine, alone on the GPU, 64 min): 346 passed, 5 skipped, the 9
+  known errors, the known legacy GPU failure, and two more failures, both finite-difference
+  comparisons on a fresh mesh that missed their tolerance narrowly:
+  `test_geometry_design_ffd.py::test_the_information_gradient_in_the_design_variables_matches_finite_differences`
+  (8.8e-6 against an allowed 4.0e-6) and
+  `test_geometry_design_shape_sensitivity.py::test_wrench_derivative_along_a_field_direction_matches_finite_differences_of_rollouts`
+  (5.05e-4 against 5.0e-4). Rerun alone: the second passed, the first failed again (9.4e-6).
+  Nothing these tests exercise was changed in Thrust 6; whether the first is a regression or
+  a mesh-dependent margin is being checked by running it three times here and three times on
+  `cb4258d` (`runs/t6logs/retest_ffd.log`). Not resolved yet.
