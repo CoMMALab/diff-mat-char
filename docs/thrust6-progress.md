@@ -704,3 +704,26 @@ Runs, in order:
    phases from the primary candidate, steered by the compression. `s` from run 1.
 3. The same from the bar (`--mode joint --tag t8`), to see whether the optimizer reaches the
    same place without the primary candidate as a start.
+
+### Run 1 in progress, and the first 5 mm rows (2026-12-28, 02:15)
+
+Run 1, first attempt (scale 1.000, three fresh 1.8 mm meshes, every step read): log det
+31.481 (sd 0.012), compression 0.647, 0.643, 0.649: outside the limit on all three. An attempt
+costs about 55 minutes here; the next is scale 0.980.
+
+5 mm meshes (linbox03, ten each), log det and compression:
+
+| Design | log det | compression |
+|---|---|---|
+| bar, its best trajectory | 30.646 to 30.747 | 0.693 to 0.718 |
+| ffd, joint (primary) | 31.487 to 31.594 | 0.678 to 0.688 |
+| ffd, joint, steered | 31.542 to 31.604 | 0.663 to 0.694 |
+| ffd, joint, wide range | 31.757 to 31.835 | 0.663 to 0.683 |
+| ffd, joint_continued, wide range | 31.745 to 31.914 | 0.652 to 0.676 |
+
+The compression read on the 5 mm mesh the optimizer works on is about 0.03 higher than at
+2.5 mm and 0.04 higher than at 1.8 mm (primary: 0.683, 0.655, 0.640). A design steered to
+the safety target on the 5 mm mesh (usage 0.9, compression 0.685) lands near 0.645 at 1.8 mm,
+outside the limit; the validation meshes and the repair catch that today, at the price of a
+scaled-down trajectory. A margin measured from this offset is a candidate for the
+"conservative single-mesh" formulation of Step 6; not applied yet.
