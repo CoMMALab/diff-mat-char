@@ -747,3 +747,15 @@ compression limit").
   meshes at one size; the claim rule needs it on fresh meshes at both sizes, not done yet.
 - Run 2 (continuation from the primary candidate at scale 0.96, compression steering the
   shape phase) started at 03:05 on this machine: `runs/t6logs/t8_continued.log`.
+
+### Run 2 in progress: the geometry phase under the compression limit (2026-12-28, 04:04)
+
+From the primary candidate with its trajectory at 0.96. On the 5 mm optimization mesh the
+geometry phase took log det from about 31.30 to 31.505 in 17 evaluations, with the
+compression moving from 0.696 to 0.691 (above the steering target, 0.685, so the charge
+stayed at zero: the shape gained information without spending compression). On three fresh
+2.5 mm meshes per check: 31.204 at the start, then 31.302, 31.350, (31.412 refused: one mesh
+at compression 0.648), 31.475, **31.501 (sd 0.006) retained**, inside every limit. The
+validation refused one step for the compression limit and the phase recovered on the next.
+The trajectory phase started from 31.485 with the compression as the binding target
+(usage 1.008 of the target).
